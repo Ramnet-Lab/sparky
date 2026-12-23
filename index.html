@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sparky</title>
+<meta name="description" content="Sparky, a palomino horse who walks, trots, canters and gallops in your browser.">
+<meta name="theme-color" content="#9aa3a8">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Sparky">
+<meta property="og:description" content="A palomino horse who walks, trots, canters and gallops in your browser.">
+<meta property="og:url" content="https://ghzgod.github.io/sparky/">
+<meta property="og:image" content="https://ghzgod.github.io/sparky/preview.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+html,body{margin:0;height:100%;background:#9aa3a8;overflow:hidden;overscroll-behavior:none}
+canvas{display:block;touch-action:none}
+#status{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font:500 17px/1.5 system-ui;color:#1c1a16}
+.ready #status{display:none}
+#credits{position:fixed;top:env(safe-area-inset-top);right:env(safe-area-inset-right);padding:12px 16px;font:500 14px/20px system-ui;color:#1c1a16}
+</style>
+<script>
+function failed() { if (!document.documentElement.classList.contains('ready')) document.getElementById('status').textContent = 'Sparky could not load. Check the connection and reload, or try a newer browser.'; }
+addEventListener('unhandledrejection', failed);
+addEventListener('error', failed, true);
+</script>
+</head>
+<body data-start="live&amp;view=side&amp;clip=stand">
+<p id="status" role="status">Bringing Sparky out…</p>
+<a id="credits" href="https://github.com/ghzgod/sparky/blob/main/CREDITS.md">Credits</a>
+<noscript>Sparky needs JavaScript to run.</noscript>
+<script type="module" src="/src/studio.js"></script>
+</body>
+</html>

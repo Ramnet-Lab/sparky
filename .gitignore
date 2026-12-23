@@ -1,0 +1,9 @@
+node_modules/
+dist/
+/tmp/
+/reference/
+/models/
+__pycache__/
+.ruff_cache/
+.DS_Store
+*.blend1

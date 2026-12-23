@@ -1,0 +1,486 @@
+import * as THREE from 'three/webgpu';
+
+/**
+ * Moves Sparky by physics. He is a 450 kg body that only gravity and the hooves on the ground can move.
+ *
+ * A planted hoof is a fixed point in the world: the body travels over it, and it lifts when the leg has run out of reach.
+ * A leg in the air swings to where it is needed next and is planted wherever it touches down. Every planted leg pushes on
+ * the body; the pushes and his weight give the rise, fall and rocking, and with no hoof down he falls freely.
+ * Changing gait only retimes legs that are in the air. Elbow, knee, stifle, hock and fetlock turn no further than a real horse's.
+ */
+const GAIT = [['stand', 0, 0.12], ['walk', 0.05, 2.1], ['trot', 1.8, 4.7], ['canter', 4.2, 8.4], ['gallop', 7.8, 99]]; // speeds (m/s) each gait can hold; the overlap keeps him from dithering
+const GRAVITY = 9.81, FRICTION = 0.6; // hoof on turf or dirt
+const STRONGEST = 3; // the most one leg can press, in body weights
+const SWING = 9; // rad/s2 he can turn himself in the air by swinging neck and legs against his trunk
+const STEP_TIME = 0.34; // seconds for a single unhurried step
+const BELOW = [0.010, 0.085]; // how far ahead of its standing place a fore or hind hoof is when the body is over it
+const LEGS = {
+  LF: ['upper_armL', 'forearmL', 'forefootL', 'f_toeL', 'f_hoofL'], RF: ['upper_armR', 'forearmR', 'forefootR', 'f_toeR', 'f_hoofR'],
+  LH: ['thighL', 'lower_legL', 'hind_footL', 'r_toeL', 'r_hoofL'], RH: ['thighR', 'lower_legR', 'hind_footR', 'r_toeR', 'r_hoofR'],
+};
+const PART = (name) => {
+  const id = /DEF-(shoulder|upper_arm|forearm|forefoot|f_toe|f_hoof|thigh|lower_leg|hind_foot|r_toe|r_hoof)\.?([LR])/.exec(name);
+  return id ? id[2] + (/^(thigh|lower_leg|hind_foot|r_)/.test(id[1]) ? 'H' : 'F') : 'trunk';
+};
+const SAMPLES = 96;
+const ROLL = 3; // how readily a planted hoof rolls over its toe, next to bending the leg
+const LANDS = 0.008; // the rounded-off strides end this far above the ground
+const PULL = 22, STRENGTH = 120; // how fast a carried-on movement dies away, and the hardest a joint can be sped up (rad/s2), for a stride of one second
+const depth = (o) => (o.parent ? 1 + depth(o.parent) : 0);
+/** One bone's turning over a stride, evenly sampled and rounded off so no joint changes speed at once. */
+function curve(clip, name) {
+  const track = clip.tracks.find((t) => t.name === `${name}.quaternion`), at = track.createInterpolant(), raw = [];
+  if (track.times.length < 3) return [new THREE.Quaternion().fromArray(track.values)];
+  for (let i = 0; i < SAMPLES; i++) {
+    const v = new THREE.Quaternion().fromArray(at.evaluate((i / SAMPLES) * clip.duration));
+    if (i && v.dot(raw[i - 1]) < 0) v.set(-v.x, -v.y, -v.z, -v.w);
+    raw.push(v);
+  }
+  return raw.map((v, i) => {
+    const sum = [0, 0, 0, 0];
+    for (let k = -6; k <= 6; k++) { const o = raw[(i + k + SAMPLES) % SAMPLES], w = Math.exp(-((k / 2.6) ** 2)) * Math.sign(o.dot(v) || 1); sum[0] += w * o.x; sum[1] += w * o.y; sum[2] += w * o.z; sum[3] += w * o.w; }
+    return new THREE.Quaternion(...sum).normalize();
+  });
+}
+/** Turn as a vector (axis times angle) and back. */
+const log = (q, out) => { const n = Math.hypot(q.x, q.y, q.z), k = n < 1e-9 ? 2 : (2 * Math.atan2(n, Math.abs(q.w))) / n; return out.set(q.x, q.y, q.z).multiplyScalar(q.w < 0 ? -k : k); };
+const exp = (v, out) => { const n = v.length(), k = n < 1e-9 ? 0.5 : Math.sin(n / 2) / n; return out.set(v.x * k, v.y * k, v.z * k, Math.cos(n / 2)); };
+const RAD = Math.PI / 180;
+const { clamp, lerp } = THREE.MathUtils;
+const wrap = (x) => x - Math.floor(x);
+const near = (x) => x - Math.round(x);
+const smooth = (x) => x * x * (3 - 2 * x);
+const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0);
+const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3();
+const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
+const J = [0, 1, 2, 3, 4].map(() => new THREE.Vector3());
+
+export class Stride {
+  constructor(horse, data, ground = () => 0) {
+    const { limits, body, ...gaits } = data;
+    this.root = horse.root;
+    this.ground = ground;
+    this.gaits = gaits;
+    this.gyration = body.gyration;
+    this.tendon = body.tendon;
+    this.com = new THREE.Vector3(...body.com);
+    this.gait = 'stand';
+    this.blend = { stand: 1 }; // how much each gait shapes the legs right now
+    this.phase = 0; // where he is in his rhythm; it calls for the next step but never moves a planted hoof
+    this.speed = 0;
+    this.velocity = new THREE.Vector3();
+    this.facing = new THREE.Quaternion();
+    this.place = new THREE.Vector3(); // the point on the ground under him
+    this.lift = { y: 0, v: 0 }; // height of his center of mass, moved only by forces
+    this.rock = { a: 0, v: 0 }; // nose up or down, moved only by forces
+    this.ref = { y: 0, a: 0 };
+    this.airborne = false;
+    this.setoff = null; // the moment before the first step
+    this.mixer = new THREE.AnimationMixer(horse.root);
+    this.actions = {}; // the trunk of every gait; legs are posed on their own
+    for (const [n] of GAIT) {
+      const clip = horse.clips[n], act = this.mixer.clipAction(new THREE.AnimationClip(`${n}-trunk`, clip.duration, clip.tracks.filter((t) => PART(t.name) === 'trunk')));
+      act.play();
+      act.timeScale = 0;
+      this.actions[n] = act;
+    }
+    const hoof = horse.meshes.hoof.geometry.getAttribute('position'), sk = horse.meshes.hoof.skeleton;
+    this.legs = Object.entries(LEGS).map(([name, bones]) => {
+      const left = name[0] === 'L', fore = name[1] === 'F', tip = new THREE.Vector3(0, 0, -9), k = fore ? 0 : 1;
+      let x0 = 9, x1 = -9, z0 = 9;
+      for (let i = 0; i < hoof.count; i++) {
+        const x = hoof.getX(i), z = hoof.getZ(i);
+        if (x > 0 !== left || z > 0 !== fore || hoof.getY(i) > 0.012) continue;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); tip.z = Math.max(tip.z, z); z0 = Math.min(z0, z);
+      }
+      tip.set((x0 + x1) / 2, 0, tip.z - 0.012);
+      const chain = bones.map((n) => horse.bones[`DEF-${n}`]);
+      // how far each joint may turn from the standing pose about his left-right axis
+      const flip = ([lo, hi]) => [-hi * RAD, -lo * RAD];
+      const range = fore ? [null, flip(limits.elbow), limits.knee.map((v) => v * RAD), flip(limits.fetlock[k])]
+        : [null, flip(limits.stifle), flip(limits.hock), flip(limits.fetlock[k])];
+      // "straight down" of the standing pose, in each bone's own space
+      const local = chain.slice(0, 4).map((bone) => new THREE.Vector3(0, -1, 0).transformDirection(sk.boneInverses[sk.bones.indexOf(bone)]));
+      const parts = horse.clips.stand.tracks.filter((t) => PART(t.name) === (left ? 'L' : 'R') + name[1] && t.name.endsWith('.quaternion')).map((t) => horse.root.getObjectByName(t.name.slice(0, -11)));
+      parts.sort((m, n) => depth(m) - depth(n));
+      const inHoof = sk.boneInverses[sk.bones.indexOf(chain[4])];
+      return {
+        name, k, chain, parts, range, curve: Object.fromEntries(GAIT.map(([n]) => [n, parts.map((b) => curve(horse.clips[n], b.name))])),
+        shown: parts.map(() => new THREE.Quaternion()), aim: parts.map(() => new THREE.Quaternion()), spin: parts.map(() => new THREE.Vector3()), going: parts.map(() => new THREE.Vector3()), off: parts.map(() => new THREE.Vector3()), drift: parts.map(() => new THREE.Vector3()), switched: false, ready: false, local, home: tip.z, length: tip.z - z0, back: new THREE.Vector3(tip.x, 0, z0).applyMatrix4(inHoof), toe: tip.clone().applyMatrix4(inHoof),
+        down: true, fresh: true, s: 0.5, t: 0, start: 0, up: 0, waits: false, tip: 0, gap: new THREE.Vector3(), wait: 0, load: 0, want: 0, missed: 0,
+        at: new THREE.Vector3(tip.x, 0, tip.z),
+      };
+    });
+  }
+
+  /** Mean of a gait property over the current blend; standing borrows from the walk. */
+  mean(pick) {
+    let sum = 0;
+    for (const [n, w] of Object.entries(this.blend)) sum += w * pick(this.gaits[n === 'stand' ? 'walk' : n]);
+    return sum;
+  }
+
+  sample(list, phase) {
+    const x = wrap(phase) * list.length, i = Math.floor(x), f = x - i;
+    return list[i % list.length] * (1 - f) + list[(i + 1) % list.length] * f;
+  }
+
+  /** Distance of a planted hoof ahead of his middle. */
+  ahead(leg) { return (leg.at.x - this.place.x) * Z.x + (leg.at.z - this.place.z) * Z.z; }
+
+  update(dt, wanted) {
+    if (!(dt > 0)) return;
+    X.set(1, 0, 0).applyQuaternion(this.facing);
+    Z.set(0, 0, 1).applyQuaternion(this.facing);
+    const parts = Math.max(1, Math.ceil(dt * 110));
+    for (let i = 0; i < parts; i++) {
+      this.choose(dt / parts, wanted);
+      this.footing(dt / parts);
+      this.push(dt / parts, wanted);
+    }
+    this.pose(dt);
+  }
+
+  /** Picks the gait for his speed. The change itself is spread over about one stride. */
+  choose(dt, wanted) {
+    const i = GAIT.findIndex(([n]) => n === this.gait), [, lo, hi] = GAIT[i];
+    if (this.gait === 'stand' && wanted > 0.15) {
+      this.gait = 'walk';
+      if (this.blend.stand > 0.9) { // from a halt he leans, then a forefoot leads, the opposite hind follows, then the other two
+        const lead = this.legs.filter((l) => !l.k).sort((l, m) => this.ahead(l) - this.ahead(m))[0], g = this.gaits.walk;
+        this.phase = wrap(g.strike[lead.name] - g.strike.LF + g.duty[0] - 0.02);
+        this.setoff = { lead, lean: 0 };
+        for (const l of this.legs) l.waits = l !== lead; // the others stand until their own turn comes round
+      }
+    } else if (this.gait !== 'stand' && this.speed > hi) this.gait = GAIT[i + 1][0];
+    else if (i > 0 && this.speed < lo && (this.gait !== 'walk' || wanted < 0.15)) this.gait = GAIT[i - 1][0];
+    const rate = dt / (this.gait === 'stand' ? 0.35 : 0.9 * this.gaits[this.gait].T);
+    let rest = 0;
+    for (const n of Object.keys(this.blend)) {
+      if (n === this.gait) continue;
+      this.blend[n] -= rate;
+      if (this.blend[n] <= 0) delete this.blend[n]; else rest += this.blend[n];
+    }
+    this.blend[this.gait] = 1 - rest;
+  }
+
+  /** Lifts hooves whose leg has run out of reach and moves the ones in the air along. Planted legs are led by distance alone. */
+  footing(dt) {
+    const full = this.mean((g) => g.speed * g.T), easy = this.mean((g) => g.speed), still = this.gait === 'stand';
+    this.scale = clamp((Math.max(this.speed, 0.02) / easy) ** 0.8, 0.3, 1.06); // shorter steps when slow, longer when fast
+    this.stride = full * this.scale;
+    const linger = clamp((easy / Math.max(this.speed, 0.1)) ** 0.45, 0.92, 1.45); // and hooves stay down longer in a slow trot or canter
+    this.phase = wrap(this.phase + (this.speed * dt) / this.stride);
+    const go = this.gaits[still ? 'walk' : this.gait];
+    for (const leg of this.legs) {
+      leg.duty = Math.min(0.68, this.mean((g) => g.duty[leg.k]) * linger);
+      leg.sweep = full * leg.duty; // how far the body passes over this hoof in a full step
+      leg.front = this.mean((g) => g.front[leg.k]);
+      leg.due = wrap(this.phase - go.strike[leg.name] + go.strike.LF); // where the rhythm wants this leg
+      leg.air = this.speed < 0.3 ? STEP_TIME : Math.min(0.6, ((1 - leg.duty) * this.stride) / this.speed);
+      if (leg.due < leg.duty) leg.waits = false;
+      if (leg.down) leg.s = this.passed(leg);
+    }
+    // seconds until he would sink below his stride with nothing under him
+    const high = Math.max(0, this.lift.y - this.ref.y + 0.02), fall = Math.max(0, (this.lift.v + Math.sqrt(Math.max(0, this.lift.v ** 2 + 2 * GRAVITY * high))) / GRAVITY);
+    const low = this.ref.y - this.lift.y, tilt = Math.abs(this.rock.a - this.ref.a);
+    this.falling = (this.airborne && this.lift.v < 0 && low > 0.015) || (low > 0.05 && this.lift.v < 0.1) || tilt > 0.17; // losing his balance, he throws the free legs down
+    const left = (l) => (Math.max(0, 1 - l.s) * l.sweep * this.scale) / Math.max(this.speed, 0.2); // how long a planted leg can still carry him
+    const soon = (l) => Math.max(0, 1 - l.t) * l.air;
+    if (this.setoff) {
+      const { lead } = this.setoff;
+      this.setoff.lean += dt;
+      if (still) this.setoff = null;
+      else if (this.setoff.lean > 0.16) { if (lead.down) this.raise(lead); this.setoff = null; }
+    }
+    for (const leg of this.legs) {
+      if (!leg.down) continue;
+      const others = this.legs.filter((l) => l !== leg && l.down), ahead = this.ahead(leg);
+      const next = Math.min(...this.legs.filter((l) => !l.down).map(soon), leg.air);
+      const safe = others.some((l) => left(l) > 0.03) || fall > next * 0.6; // someone else has him, or he is springing to the next hoof
+      const called = !leg.waits && leg.due > leg.duty + 0.05 && leg.due < 0.92 && leg.s > 0.45 && Math.abs(this.rock.a - this.ref.a) < 0.09 && others.length >= (leg.duty > 0.5 ? 3 : 2);
+      // walking, he keeps one fore and one hind hoof down
+      const square = still && this.speed < 0.25 && Math.abs(ahead - leg.home) > 0.05 && others.length === 3;
+      if (square || (!still && ((leg.s >= (this.gait === 'walk' && this.legs.some((l) => l.k === leg.k && !l.down) ? 1.25 : 1) && safe) || called)) || (still && leg.s > 1.2 && safe)) this.raise(leg);
+    }
+    // whoever carries him now, someone must be down before that ends
+    const held = this.legs.filter((l) => l.down), swinging = this.legs.filter((l) => !l.down);
+    const hold = Math.max(0.02, (held.length ? Math.max(...held.map(left)) : 0) + fall);
+    const first = swinging.reduce((m, l) => (!m || soon(l) < soon(m) ? l : m), null);
+    for (const leg of swinging) {
+      leg.up += dt;
+      const lag = still ? 0 : near(leg.due - leg.duty - leg.t * (1 - leg.duty)); // the rhythm hurries or slows a leg in the air
+      let pace = clamp(1 + 2.2 * lag, 0.72, 1.5);
+      if (leg === first) pace = Math.max(pace, Math.min(3, soon(leg) / hold));
+      if (this.falling) pace = Math.max(pace, 2.5);
+      leg.t = Math.min(1 + (0.6 * leg.duty) / (1 - leg.duty), leg.t + (dt / leg.air) * pace); // past 1 it keeps reaching down until it meets the ground
+      leg.wait = leg.t >= 1 || (this.falling && leg.t > 0.4) ? leg.wait + dt : 0;
+    }
+  }
+
+  /** How far the body has passed over a planted hoof: 0 where it should land, 1 where it should lift. */
+  passed(leg) { return leg.front - (this.ahead(leg) - leg.home - BELOW[leg.k]) / (leg.sweep * this.scale); }
+
+  raise(leg) {
+    leg.down = false;
+    leg.switched = true;
+    leg.wait = leg.load = leg.up = 0;
+    leg.t = leg.start = (clamp(leg.s - 1, 0, 0.15) * leg.duty) / (1 - leg.duty); // a leg held past its time is already on its way
+  }
+
+  /** Newton's second law for his height, his rocking and his speed. Forces are in body weights. */
+  push(dt, wanted) {
+    const inertia = this.gyration ** 2 / GRAVITY, rate = this.speed / this.stride, h = 1 / 48;
+    let y = 0, vy = 0, ay = 0, n = 0, vn = 0, an = 0; // the balanced stride he aims for
+    for (const [name, k] of Object.entries(this.blend)) {
+      if (name === 'stand') continue;
+      const g = this.gaits[name], p = this.phase + g.strike.LF;
+      const y0 = this.sample(g.rise, p - h), y1 = this.sample(g.rise, p), y2 = this.sample(g.rise, p + h);
+      const a0 = this.sample(g.rock, p - h), a1 = this.sample(g.rock, p), a2 = this.sample(g.rock, p + h);
+      y += k * y1; vy += (k * (y2 - y0) * rate) / (2 * h); ay += (k * (y2 - 2 * y1 + y0) * rate * rate) / (h * h);
+      n += k * a1; vn += (k * (a2 - a0) * rate) / (2 * h); an += (k * (a2 - 2 * a1 + a0) * rate * rate) / (h * h);
+    }
+    this.ref.y = y; this.ref.a = n;
+    const held = this.legs.filter((l) => l.down), still = this.blend.stand ?? 0;
+    this.airborne = !held.length;
+    // what his weight, and staying upright, ask of the legs that are on the ground
+    const needUp = Math.max(0, 1 + (ay - (this.lift.y - y) * 150 - (this.lift.v - vy) * 20) / GRAVITY);
+    const needTurn = (an - (this.rock.a - n) * 130 - (this.rock.v - vn) * 19) * inertia;
+    let sum = 0, up = 0, turn = 0;
+    for (const leg of held) { // each leg's natural share follows its own push, soft at landing and at lift-off
+      const s = clamp(leg.s, 0, 1), moving = this.mean((g) => g.size[leg.k] * Math.max(0, Math.sin(Math.PI * s) + g.hump * Math.sin(3 * Math.PI * s)));
+      leg.want = Math.max(0.03, lerp(moving, leg.k ? 0.21 : 0.29, still));
+      leg.arm = this.ahead(leg) - this.com.z;
+      sum += leg.want;
+    }
+    // the pushes closest to those shares that hold his weight and keep him level. Legs only push, never pull, and what leaning can correct is left to it
+    for (const leg of held) { leg.share = (leg.want * needUp) / Math.max(sum, 0.35); leg.load = clamp(leg.share, 0, STRONGEST); up += leg.load; turn += leg.load * leg.arm; }
+    const slack = 0.7 * this.grip(needUp), level = 2 + 14 * Math.min(0.5, Math.abs(this.rock.a - n)), own = 0.03;
+    for (let it = 0; it < 24; it++) for (const leg of held) {
+      const over = turn - needTurn, tip = Math.sign(over) * Math.max(0, Math.abs(over) - slack), k = own / leg.want;
+      const step = -((up - needUp) + level * tip * leg.arm + k * (leg.load - leg.share)) / (1 + level * leg.arm * leg.arm + k);
+      const next = clamp(leg.load + step, 0, STRONGEST), by = next - leg.load;
+      leg.load = next; up += by; turn += by * leg.arm;
+    }
+    this.lift.v += GRAVITY * (up - 1) * dt;
+    this.lift.y += this.lift.v * dt;
+    // each push leans with its leg toward his middle, which cancels most of the tipping it would cause upright
+    this.rock.v += (held.length ? this.lean(needTurn, turn, up) / inertia : clamp(needTurn / inertia, -SWING, SWING)) * dt;
+    this.rock.a += this.rock.v * dt;
+    // he can only speed up or brake through hooves that grip
+    const pull = Math.min((0.9 + 0.35 * this.speed) * Math.min(1, up), FRICTION * GRAVITY * up);
+    this.speed = Math.max(0, this.speed + clamp((wanted - this.speed) * 2.5, -pull, this.setoff ? Math.min(pull, 0.25) : pull) * dt);
+    if (!wanted && this.speed < 0.03) this.speed = 0;
+    this.velocity.copy(Z).multiplyScalar(this.speed);
+    this.place.addScaledVector(this.velocity, dt);
+  }
+
+  /** Turning force left after the pushes lean, as far as the hooves grip, and after he swings his neck and free legs. */
+  lean(need, turn, up) {
+    const most = this.grip(up);
+    return turn + clamp(need - turn, -most, most);
+  }
+
+  grip(up) { return FRICTION * 0.5 * up * this.com.y + (SWING * this.gyration ** 2) / GRAVITY; }
+
+  pose(dt) {
+    for (const act of Object.values(this.actions)) act.setEffectiveWeight(0);
+    for (const [n, k] of Object.entries(this.blend)) {
+      const act = this.actions[n];
+      act.setEffectiveWeight(k);
+      act.time = n === 'stand' ? 0 : wrap(this.phase + this.gaits[n].strike.LF) * act.getClip().duration;
+    }
+    this.mixer.update(0);
+    // the poses already hold the balanced stride, so only the difference is added, about his center of mass
+    this.root.quaternion.copy(this.facing).multiply(q.setFromAxisAngle(SIDE, -(this.rock.a - this.ref.a)));
+    b.copy(this.com).applyQuaternion(this.root.quaternion);
+    this.root.position.copy(this.com).applyQuaternion(this.facing).sub(b).add(this.place);
+    this.root.position.y += this.lift.y - this.ref.y;
+    this.root.updateMatrixWorld(true);
+    for (const leg of this.legs) { if (leg.down) leg.s = this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
+  }
+
+  /** Puts a leg where the stride wants it, `s` along the ground or `t` through the air, already fitted to the real ground. */
+  aim(leg, s, t) {
+    let ends = LANDS; // how high the hoof would be left at the end of its swing
+    const mixed = Math.min(1, 4 * (1 - Math.max(...Object.values(this.blend))));
+    if (!leg.down && t > 0.6 && mixed) { this.shape(leg, s, 1); ends += mixed * (this.balanced(leg, goal).y - this.place.y - LANDS); } // two gaits at once can leave it anywhere
+    this.shape(leg, s, t);
+    if (leg.fresh) { this.toe(leg, leg.at); leg.at.y = this.ground(leg.at.x, leg.at.z); leg.fresh = false; }
+    if (leg.down) { this.stand(leg); return; }
+    const still = this.blend.stand ?? 0, short = leg.sweep * leg.front * (1 - this.scale) * (1 - still), off = this.rock.a - this.ref.a; // a slower step also lands less far ahead
+    this.balanced(leg, goal);
+    goal.addScaledVector(Z, -short * smooth(Math.min(1, t))).addScaledVector(leg.gap, 1 - smooth(Math.min(1, t / 0.75)));
+    const air = Math.sin(Math.PI * Math.min(1, t)), least = (this.falling && t > 0.4 ? 0 : 0.03) * (1 + still) * air, floor = this.ground(goal.x, goal.z);
+    const high = goal.y - this.place.y - ends * smooth(clamp((t - 0.6) / 0.4, 0, 1)) - Math.min(0.7, leg.wait * 1.2);
+    goal.y = floor + (high + least + Math.hypot(high - least, 0.012 * air)) / 2; // clears the ground by a little at least
+    if (t >= 1) goal.y = floor + Math.max(high * Math.max(0, 1 - (t - 1) / 0.1), -0.002);
+    this.toe(leg, b);
+    const slope = Math.atan2(this.ground(b.x + Z.x * 0.1, b.z + Z.z * 0.1) - this.ground(b.x, b.z), 0.1);
+    this.spin(leg.chain[4], X, off - slope * smooth(clamp((t - 0.4) / 0.5, 0, 1)));
+    this.reach(leg, d.subVectors(goal, this.toe(leg, at)));
+  }
+
+  /** Where the toe would be if he were in perfect balance. The hoof's path belongs to the ground, not to the bobbing body. */
+  balanced(leg, out) { return this.toe(leg, out).applyMatrix4(IN.copy(this.root.matrixWorld).invert()).applyQuaternion(this.facing).add(this.place); }
+
+  /** Turns a leg's joints to their place in the stride. */
+  shape(leg, s, t) {
+    leg.parts.forEach((bone, i) => {
+      const out = bone.quaternion.set(0, 0, 0, 0);
+      for (const [n, k] of Object.entries(this.blend)) {
+        const list = leg.curve[n][i];
+        let x = 0;
+        if (n !== 'stand') {
+          const G = this.gaits[n], own = G.duty[leg.k], along = clamp(G.front[leg.k] + ((s - leg.front) * this.scale * leg.sweep) / (G.speed * G.T * own), 0, 1.15); // same distance from hoof to body
+          x = wrap(G.strike[leg.name] + (leg.down ? along * own : own + t * (1 - own)));
+        }
+        const f = x * list.length, a0 = list[Math.floor(f) % list.length], b0 = list[(Math.floor(f) + 1) % list.length];
+        q.slerpQuaternions(a0, b0, f - Math.floor(f));
+        const w = out.dot(q) < 0 ? -k : k;
+        out.set(out.x + w * q.x, out.y + w * q.y, out.z + w * q.z, out.w + w * q.w);
+      }
+      out.normalize();
+    });
+    leg.parts[0].updateMatrixWorld(true);
+  }
+
+  /**
+   * Moves a leg. Joints have momentum: when a leg changes job, landing or lifting off, or is asked to turn harder than
+   * muscle can, whatever its joints were doing carries on and dies away. The ground has the last word.
+   */
+  swing(leg, dt) {
+    const T = this.mean((g) => g.T), haste = !leg.down && (this.falling || leg.t > 1.04) ? 2 : 1, pull = clamp(PULL / T, 18, 44) * haste, ease = Math.exp(-pull * dt), P = leg.parts, strong = (STRENGTH / T ** 2) * dt * haste ** 2; // catching himself, he throws the leg down as hard as he can
+    const switched = leg.switched && leg.ready;
+    if (switched) { // how the part of the stride it now follows was moving a moment ago
+      if (!leg.down) { leg.gap.set(0, 0, 0); this.aim(leg, leg.s, leg.start); leg.gap.copy(leg.at).sub(goal).addScaledVector(Z, this.speed * leg.up); leg.gap.y = 0; } // how far from the stride's own lift-off spot it left the ground
+      this.aim(leg, leg.s - (this.speed * dt) / (leg.sweep * this.scale), leg.t - dt / leg.air);
+      P.forEach((bone, i) => leg.aim[i].copy(bone.quaternion));
+    }
+    leg.switched = false;
+    leg.tip *= Math.exp(-40 * dt);
+    this.aim(leg, leg.s, leg.t);
+    P.forEach((bone, i) => {
+      const now = bone.quaternion, was = leg.aim[i], off = leg.off[i], drift = leg.drift[i], going = leg.going[i];
+      if (!leg.ready) was.copy(now);
+      log(pq.copy(was).invert().multiply(now), a).divideScalar(dt); // speed of the pose he aims for
+      if (switched) { log(pq.copy(was).invert().multiply(leg.shown[i]), off); drift.subVectors(leg.spin[i], a); }
+      else if (leg.ready) { d.subVectors(going, a); const n = d.length(); if (n > strong) drift.addScaledVector(d, 1 - strong / n); }
+      going.copy(a);
+      was.copy(now);
+      d.copy(drift).addScaledVector(off, pull);
+      off.addScaledVector(d, dt).multiplyScalar(ease);
+      drift.addScaledVector(d, -pull * dt).multiplyScalar(ease);
+      now.multiply(exp(off, q)).normalize();
+    });
+    P[0].updateMatrixWorld(true);
+    for (let i = 1; i < 4; i++) { const t = this.bend(leg, i), over = clamp(t, ...leg.range[i]) - t; if (over) this.spin(leg.chain[i], X, over); } // momentum stops where the joint does
+    if (leg.down) this.stand(leg);
+    this.plant(leg);
+    P.forEach((bone, i) => {
+      log(pq.copy(leg.shown[i]).invert().multiply(bone.quaternion), leg.spin[i]).divideScalar(dt);
+      if (!leg.ready) leg.spin[i].set(0, 0, 0);
+      leg.shown[i].copy(bone.quaternion);
+    });
+    leg.ready = true;
+  }
+
+  toe(leg, out) { return out.copy(leg.toe).applyMatrix4(leg.chain[4].matrixWorld); }
+
+  heel(leg, out) { return out.copy(leg.back).applyMatrix4(leg.chain[4].matrixWorld); }
+
+  /** Holds a planted hoof on its spot. The heel comes up as the leg runs out of length, so the knee never has to give. */
+  stand(leg) {
+    goal.copy(leg.at);
+    goal.y += leg.tip;
+    const roll = ROLL * smooth(clamp((leg.s - 0.55) / 0.3, 0, 1)) * (1 - 0.9 * smooth(clamp((leg.s - 0.86) / 0.14, 0, 1))); // it rolls most in the last third, then the whole leg folds away
+    for (let k = 0; k < 2; k++) {
+      const under = this.ground(b.x, b.z) - this.heel(leg, e).y; // the heel meets the ground too, and the hoof tips flat
+      if (under > 0.0003) this.spin(leg.chain[4], X, Math.asin(Math.min(0.9, under / leg.length)));
+      this.reach(leg, d.subVectors(goal, this.toe(leg, b)), roll);
+    }
+    leg.missed = this.toe(leg, b).distanceTo(goal);
+  }
+
+  /** Keeps a passing hoof clear of the ground, and turns it into a fixed spot when it touches down. */
+  plant(leg) {
+    if (leg.down) {
+      if (leg.missed > 0.004) this.raise(leg); // out of reach: it lifts, it never drags
+      return;
+    }
+    this.toe(leg, b);
+    for (let k = 0; k < 3; k++) {
+      const deep = this.ground(b.x, b.z) - Math.min(b.y, this.heel(leg, e).y);
+      if (deep < 0.0005) break;
+      this.reach(leg, d.set(0, deep, 0));
+      this.toe(leg, b);
+    }
+    const floor = this.ground(b.x, b.z), high = Math.min(b.y, this.heel(leg, e).y) - floor;
+    const caught = this.falling && leg.t > 0.3 && high < 0.02; // falling, any hoof that meets the ground holds
+    if (leg.up > 0.07 && (caught || (high < 0.004 && (leg.t >= 1 || leg.t > 0.8 || (this.falling && leg.t > 0.4))))) {
+      leg.at.set(b.x, floor, b.z);
+      leg.tip = Math.max(0, b.y - floor); // heel first: the toe follows it down
+      leg.down = leg.switched = true;
+      leg.s = this.passed(leg);
+    }
+  }
+
+  /** Angle of a joint from the standing pose, about his left-right axis. */
+  bend(leg, i) {
+    const angle = (k) => { e.copy(leg.local[k]).transformDirection(leg.chain[k].matrixWorld); return Math.atan2(-e.dot(Z), -e.y); };
+    const t = angle(i) - angle(i - 1);
+    return Math.atan2(Math.sin(t), Math.cos(t));
+  }
+
+  spin(bone, axis, angle) {
+    bone.parent.getWorldQuaternion(pq);
+    bone.quaternion.premultiply(q.setFromAxisAngle(axis, angle).multiply(pq).premultiply(pq.invert()));
+    bone.updateMatrixWorld(true);
+  }
+
+  /**
+   * Bends shoulder or hip, elbow or stifle, and knee or hock so the toe moves by `delta` while the hoof keeps its angle to
+   * the ground, or rolls over its toe as willingly as `roll` says. A joint at its limit stays there and the others take over.
+   */
+  reach(leg, delta, roll = 0) {
+    const [j0, j1, j2, pastern, hoof] = leg.chain, axes = [[j0, X], [j1, X], [j2, X], [j0, Z], [hoof, X]], locked = [0, 0, 0, 0, 0], count = roll ? 5 : 4;
+    hoof.getWorldQuaternion(keep);
+    this.toe(leg, target).add(delta);
+    for (let it = 0; it < 24; it++) {
+      this.toe(leg, at);
+      miss.subVectors(target, at);
+      if (miss.lengthSq() < 1e-8) break;
+      miss.clampLength(0, 0.09);
+      const joint = wish.setFromMatrixPosition(hoof.matrixWorld);
+      for (let i = 0; i < 4; i++) J[i].crossVectors(axes[i][1], a.subVectors(joint, e.setFromMatrixPosition(axes[i][0].matrixWorld)));
+      J[4].crossVectors(X, a.subVectors(at, joint)).multiplyScalar(roll);
+      if (roll) locked[4] = this.heel(leg, e).y <= this.ground(e.x, e.z) + 2e-4 ? -1 : 0; // a flat hoof cannot tip further back
+      const free = [true, true, true, true, !!roll];
+      let turn;
+      for (let pass = 0; pass < 4; pass++) {
+        const m = [4e-4, 0, 0, 0, 4e-4, 0, 0, 0, 4e-4];
+        for (let i = 0; i < count; i++) {
+          if (!free[i]) continue;
+          const c = [J[i].x, J[i].y, J[i].z];
+          for (let r = 0; r < 3; r++) for (let s = 0; s < 3; s++) m[r * 3 + s] += c[r] * c[s];
+        }
+        d.copy(miss).applyMatrix3(M.set(...m).invert());
+        turn = J.map((v, i) => (free[i] ? v.dot(d) * (i === 4 ? roll : 1) : 0));
+        let changed = false;
+        for (const i of [1, 2, 4]) if (free[i] && locked[i] * turn[i] > 0) { free[i] = false; changed = true; }
+        if (!changed) break;
+      }
+      const most = Math.max(...turn.map(Math.abs)), ease = most > 0.3 ? 0.3 / most : 1;
+      for (let i = 0; i < 4; i++) if (turn[i]) this.spin(axes[i][0], axes[i][1], turn[i] * ease);
+      if (turn[4]) keep.premultiply(q.setFromAxisAngle(X, turn[4] * ease));
+      for (let i = 1; i < 4; i++) {
+        const [lo, hi] = leg.range[i], t = this.bend(leg, i), over = t > hi ? hi - t : t < lo ? lo - t : 0;
+        if (over) this.spin(leg.chain[i], X, over);
+        locked[i] = i === 3 ? 0 : t >= hi - 1e-4 ? 1 : t <= lo + 1e-4 ? -1 : 0;
+      }
+      pastern.getWorldQuaternion(pq);
+      hoof.quaternion.copy(pq.invert().multiply(keep));
+      hoof.updateMatrixWorld(true);
+    }
+  }
+}
