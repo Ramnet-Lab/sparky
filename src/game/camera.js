@@ -29,13 +29,13 @@ export class Eye {
 
   set(view) { this.view = view; this.zoom = 1; this.settle = 0; this.idle = 9; }
 
-  /** `look`: radians asked for. */
-  update(dt, stride, look, zoom) {
+  /** `look`: radians asked for. `held`: a finger or the mouse button is still down, so the eye stays where it was put. */
+  update(dt, stride, look, zoom, held = false) {
     const v = VIEWS[this.view], tall = this.camera.aspect < 1, fast = clamp(stride.speed / 12, 0, 1);
     this.settle = Math.min(1, this.settle + dt / 1.1);
     const k = lerp(2.5, 9, this.settle);
     this.zoom = clamp(this.zoom * zoom, 0.42, 3.2);
-    if (Math.abs(look.x) + Math.abs(look.y) > 1e-4) this.idle = 0; else this.idle += dt;
+    if (held || Math.abs(look.x) + Math.abs(look.y) > 1e-4) this.idle = 0; else this.idle += dt;
     this.yaw -= look.x; this.pitch += look.y;
     if (v.follow && this.settle < 1) { this.yaw += near(stride.yaw + v.yaw - this.yaw) * (1 - Math.exp(-4 * dt)); this.pitch = damp(this.pitch, v.pitch, 4, dt); }
     else if (v.follow && this.idle > 1.1 && (stride.speed > 0.4 || v.follow === 3)) { // it drifts back behind him once he moves on

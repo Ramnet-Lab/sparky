@@ -12,6 +12,8 @@ Ground, wood and leaf textures, all [CC0 1.0](https://creativecommons.org/public
 
 Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the game. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
 
+- [20070918.galloping.horse](https://freesound.org/s/41180/) by dobroide
+- [horse in woods 130213_00](https://freesound.org/s/178878/) by klankbeeld
 - [Horse Nicker 2](https://freesound.org/s/322449/) by GoodListener
 - [Sliding Barn Door](https://freesound.org/s/575802/) by Iceofdoom
 - [Wind through the Trees](https://freesound.org/s/874603/) by FairhavenCollection

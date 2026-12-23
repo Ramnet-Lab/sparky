@@ -230,7 +230,14 @@ input.onTap = (x, y) => { // a tap on him is a pat
 };
 
 // ------------------------------------------------------------------ every frame
-let clock = 0;
+let clock = 0, about = null;
+/** The reins: left is his left and right is his right, whichever way the eye happens to look. Pulled back, he turns round and goes the other way. */
+function rein(x, y) {
+  const lean = Math.atan2(x, y);
+  if (Math.abs(lean) > (about === null ? 2.3 : 1.9)) return (about ??= stride.yaw - (x < 0 ? -1 : 1) * (Math.PI - 0.1));
+  about = null;
+  return stride.yaw - lean * 0.34;
+}
 function step(dt) {
   clock += dt;
   input.read(dt);
@@ -242,13 +249,9 @@ function step(dt) {
     if (stride.place.z > 9.5) go();
   } else if (input.size) {
     speed = pace(input.size);
-    const v = VIEWS[eye.view];
-    // the way he is asked to go, as the rider sees it; beside him or on his back, left is his left
-    course = v.follow >= 2 ? stride.yaw - Math.atan2(input.x, Math.max(input.y, -0.3)) * 0.8 : eye.yaw + Math.PI - Math.atan2(input.x, input.y);
-    const sharp = Math.abs(near(course - stride.yaw)); // no one gallops through a hairpin
-    speed *= 1 - 0.62 * smooth((sharp - 0.5) / 1.6);
-    speed = Math.max(speed, 0.9);
-  }
+    course = rein(input.x, input.y);
+    speed = Math.max(speed * (1 - 0.62 * smooth((Math.min(Math.abs(Math.atan2(input.x, input.y)), 2) * 0.67 - 0.5) / 1.6)), 0.9); // no one gallops through a hairpin
+  } else about = null;
   [speed, course] = path.guide(stride, speed, course);
   mind(dt);
   stride.update(dt, speed, course);
@@ -267,7 +270,7 @@ let used = 1;
 function frame(dt) {
   if (!paused) step(dt); else input.read(dt);
   const p = stride.place, looked = Math.abs(input.look.x) + Math.abs(input.look.y);
-  if (opening.on) openingEye(dt); else eye.update(dt, stride, input.look, input.zoom);
+  if (opening.on) openingEye(dt); else eye.update(dt, stride, input.look, input.zoom, input.looking);
   input.look.x = input.look.y = 0; input.zoom = 1;
   lesson.update(dt, stride, looked);
   if (!paused && recenter(p.x, p.z)) { camera.position.x = eye.camera.position.x; }

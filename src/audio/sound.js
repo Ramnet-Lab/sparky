@@ -4,7 +4,8 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const between = (a, b) => a + Math.random() * (b - a);
 const LOOPS = ['wind', 'leaves', 'crickets', 'grassair'];
 const CLICK = 0.0505; // where the marker click sits in the one-shot file, seconds
-const HOOF = { grass: 1.25, dirt: 0.95, wood: 1.0 };
+const HOOF = { grass: 1.3, dirt: 1.35, wood: 1.0 };
+const LOOSE = { dirt: ['grit', 1.25], grass: ['blades', 0.7] }; // what the hoof stirs up, and how loud
 // name -> [level, how much of the barn echo it picks up]
 const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1] };
 
@@ -234,7 +235,7 @@ export class Sound {
     const kind = this.index.sprite[surface] ? surface : 'grass', take = this._take(kind);
     if (!take) return;
     const now = this.ctx.currentTime, pace = clamp(speed / 12, 0, 1), hard = clamp(strength, 0, 1);
-    const level = HOOF[kind] * (0.3 + 0.7 * hard) * (0.6 + 0.4 * pace) * (fore ? 1 : 0.74) * between(0.88, 1.12);
+    const level = HOOF[kind] * (0.4 + 0.6 * hard) * (0.6 + 0.4 * pace) * (fore ? 1 : 0.74) * between(0.88, 1.12);
     const rate = (1.07 - 0.2 * pace) * between(0.95, 1.05) * (fore ? 1 : 0.95); // heavier and deeper the faster he goes
     const v = this._voices[this._next];
     this._next = (this._next + 1) % this._voices.length;
@@ -246,11 +247,18 @@ export class Sound {
     this._source(take, rate, now, v.g);
     this.counts.hoof++;
 
+    const [stir, much] = LOOSE[kind] ?? [];
+    if (stir && this.index.sprite[stir]) { // the ground gives a moment after the strike; at speed the hoof also throws some of it up behind
+      const side = clamp(pan, -1, 1) * 0.7, loud = level * much;
+      this._shot(stir, loud * between(0.45, 1), side, between(0.85, 1.12), this.hoofBus, now + between(0.012, 0.03));
+      if (speed > 3) this._shot(stir, loud * (0.25 + 0.55 * pace) * between(0.5, 1), side, between(1, 1.3), this.hoofBus, now + between(0.075, 0.13));
+    }
+
     if (speed > 7) { // weight in the ground: a slowed footfall, only its low end
-      const low = this._take('grass');
+      const low = this._take(kind === 'wood' ? 'grass' : kind);
       if (low) {
         const g = this.ctx.createGain();
-        g.gain.value = level * clamp((speed - 7) / 4, 0, 1) * 0.9;
+        g.gain.value = level * clamp((speed - 7) / 4, 0, 1) * 0.7;
         g.connect(this.thumpBus);
         this._source(low, 0.55, now, g).onended = () => g.disconnect();
       }

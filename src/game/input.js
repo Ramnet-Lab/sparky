@@ -43,6 +43,9 @@ export class Input {
 
   use(kind) { if (kind !== this.using) { this.using = kind; this.onUse?.(kind); } }
 
+  /** Is a finger or the mouse button holding the view right now? */
+  get looking() { for (const p of this.points.values()) if (!p.steer) return true; return false; }
+
   get radius() { return Math.min(72, 0.17 * Math.min(innerWidth, innerHeight) + 8); }
 
   down(e) {
