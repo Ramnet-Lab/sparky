@@ -55,12 +55,12 @@ const UP = new THREE.Vector3(0, 1, 0), LEAN = 0.62; // share of a turn's sideway
 const NECK = [['spine006', 0, 0.36], ['neck001', 0.16, 0.4], ['neck002', 0.18, 0.2], ['neck003', 0.2, 0], ['neck004', 0.2, -0.16], ['head', 0.26, -0.35]]; // how turning the head, and lowering it, is shared along the neck
 const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), FORE = new THREE.Vector3(0, 0, 1);
 const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3(), spot = new THREE.Vector3(), turned = new THREE.Quaternion();
-const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
+const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), roll = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
 const J = [0, 1, 2, 3, 4].map(() => new THREE.Vector3());
 
 export class Stride {
   constructor(horse, data, ground = () => 0) {
-    this.settle = horse.settle;
+    this.settle = horse.settle; this.face = horse.face;
     const { limits, body, ...gaits } = data;
     this.root = horse.root;
     this.ground = ground;
@@ -72,6 +72,7 @@ export class Stride {
     this.blend = { stand: 1 }; // how much each gait shapes the legs right now
     this.phase = 0; // where he is in his rhythm; it calls for the next step but never moves a planted hoof
     this.speed = 0;
+    this.drag = 0; // what the water he stands in takes off him, m/s2 for each (m/s)2
     this.velocity = new THREE.Vector3();
     this.facing = new THREE.Quaternion();
     this.place = new THREE.Vector3(); // the point on the ground under him
@@ -86,6 +87,7 @@ export class Stride {
     this.bow = { a: 0, v: 0 }; // his head let down to the grass, 0 to 1
     this.glance = 0; // where the rider or his own interest asks him to look
     this.graze = 0;
+    this.toss = { yaw: 0, pitch: 0, roll: 0 }; // quick moves of the head on top of all that
     this.onHoof = null; // called with each hoof that lands
     this.neck = NECK.map(([n, turn, dip]) => ({ bone: horse.bones[`DEF-${n}`], turn, dip, own: new THREE.Quaternion() }));
     for (const n of this.neck) n.own.copy(n.bone.quaternion);
@@ -198,8 +200,8 @@ export class Stride {
       n.own.copy(bone.quaternion);
       bone.parent.getWorldQuaternion(pq);
       a.copy(UP).applyQuaternion(this.root.quaternion);
-      q.setFromAxisAngle(a, this.gaze.yaw * n.turn);
-      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05);
+      q.setFromAxisAngle(a, (this.gaze.yaw + this.toss.yaw) * n.turn).multiply(roll.setFromAxisAngle(Z, this.toss.roll * n.turn));
+      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05 + this.toss.pitch * n.turn);
       bone.quaternion.premultiply(q.multiply(keep).multiply(pq).premultiply(pq.invert()));
     }
   }
@@ -335,6 +337,7 @@ export class Stride {
     // he can only speed up or brake through hooves that grip
     const pull = Math.min((0.9 + 0.35 * this.speed) * Math.min(1, up), FRICTION * GRAVITY * up);
     this.speed = Math.max(0, this.speed + clamp((wanted - this.speed) * 2.5, -pull, this.setoff ? Math.min(pull, 0.25) : pull) * dt);
+    if (this.drag > 0) this.speed -= Math.min(this.drag * this.speed * this.speed, 6) * dt; // water pushes back with the square of his speed
     if (!wanted && this.speed < 0.03) this.speed = 0;
     this.velocity.copy(Z).multiplyScalar(this.speed);
     this.place.addScaledVector(this.velocity, dt);
@@ -357,6 +360,7 @@ export class Stride {
     }
     for (const n of this.neck) n.bone.quaternion.copy(n.own);
     for (const leg of this.legs) leg.chain[0].position.copy(leg.top);
+    this.face?.clear();
     this.mixer.update(0);
     // the poses already hold the balanced stride, so only the difference is added, about his center of mass
     // the whole of him lies along the slope, and leans about the ground beneath him

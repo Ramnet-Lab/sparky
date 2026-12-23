@@ -1,8 +1,9 @@
 /** Builds ground tiles away from the page's thread, so riding never stutters. */
-import { bare, height, random, woods } from './height.js';
+import { bare, damp, height, pond, random, woods } from './height.js';
 
-// Only the yard and the track are ever bare, so most of the world can skip the work.
+// Only the yard, the track and the ponds are ever bare, so most of the world can skip the work. Above 1 the soil is wet as well.
 const soilAt = (x, z, s) => {
+  if (pond(x, z)) return bare(x, z) + damp(x, z);
   if (z < -25 - s || z > 265 + s || Math.abs(x) > 25 + s) return 0;
   if (s <= 1) return bare(x, z);
   // wide spacing would alias the thin track, so average over the cell

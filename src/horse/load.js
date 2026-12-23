@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { makeCoat, makeHair, makeHoof, makeEye, makeMouth, makeStrands, makeCoatHairs } from './materials.js';
 import { strandGeometry, coatHairGeometry } from './strands.js';
+import { Face, rigFace } from './face.js';
 import { HairSim } from './hairsim.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -85,7 +86,9 @@ export async function loadSparky({ shells = 0, strands = 1, coatHairs = 0, winte
     const [, n, side] = bone.name.match(/mid_(\w+?)([LR])$/), whole = bones[`DEF-${{ arm: 'upper_arm', elbow: 'forearm', knee: 'forefoot', hip: 'thigh', stifle: 'lower_leg', hock: 'hind_foot' }[n]}${side}`];
     return { bone, whole, rest: whole.quaternion.clone() };
   });
-  const settle = () => { for (const { bone, whole, rest } of mids) { bone.quaternion.slerpQuaternions(rest, whole.quaternion, 0.5); bone.position.copy(whole.position); } };
+  rigFace(meshes, bones);
+  const face = new Face(bones, meshes.coat.skeleton);
+  const settle = () => { for (const { bone, whole, rest } of mids) { bone.quaternion.slerpQuaternions(rest, whole.quaternion, 0.5); bone.position.copy(whole.position); } face.apply(); };
   const fur = [];
   for (let i = 1; i <= shells; i++) {
     const c = meshes.coat;
@@ -115,5 +118,5 @@ export async function loadSparky({ shells = 0, strands = 1, coatHairs = 0, winte
     meshes.strands = add(spare, makeStrands(sim), meshes.hair);
   }
   if (coatHairs) meshes.coatHairs = add(coatHairGeometry(meshes.coat.geometry, coatHairs), makeCoatHairs(maps), meshes.coat);
-  return { sim, root: gltf.scene, meshes, bones, clips, fur, maps, settle };
+  return { sim, root: gltf.scene, meshes, bones, clips, fur, maps, settle, face };
 }

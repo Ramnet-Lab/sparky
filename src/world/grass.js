@@ -124,10 +124,10 @@ class Presses {
 }
 
 // ---------------------------------------------------------------- lighting
-const vColor = varyingProperty('vec3', 'gColor');
-const vNormal = varyingProperty('vec3', 'gNormal');
-const vAlong = varyingProperty('vec3', 'gAlong');
-const vShade = varyingProperty('vec3', 'gShade'); // openness to sky, thinness for light through, sheen
+export const vColor = varyingProperty('vec3', 'gColor');
+export const vNormal = varyingProperty('vec3', 'gNormal');
+export const vAlong = varyingProperty('vec3', 'gAlong');
+export const vShade = varyingProperty('vec3', 'gShade'); // openness to sky, thinness for light through, sheen
 
 /** Wrapped diffuse, light through the blade when the sun is behind it, and a soft sheen along it. */
 class GrassLighting extends THREE.PhongLightingModel {
@@ -156,7 +156,7 @@ class GrassMaterial extends THREE.MeshLambertNodeMaterial {
   setupLightingModel() { return new GrassLighting(); }
 }
 
-const material = (position) => {
+export const material = (position) => {
   const m = new GrassMaterial({ side: THREE.DoubleSide });
   m.positionNode = position;
   m.oneRay = true;
@@ -167,7 +167,7 @@ const material = (position) => {
 
 // ---------------------------------------------------------------- shared vertex work
 const rnd = (p) => fract(sin(dot(p, vec2(12.9898, 78.233))).mul(43758.5453));
-const toView = (v) => cameraViewMatrix.mul(vec4(v, 0)).xyz;
+export const toView = (v) => cameraViewMatrix.mul(vec4(v, 0)).xyz;
 
 /** Where this instance's root stands in the scene. Tiles are mirrored and turned by where they are, to hide repeats. */
 const rootOf = (xz, T) => {

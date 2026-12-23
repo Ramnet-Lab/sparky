@@ -1,13 +1,16 @@
-/** Everything you hear: hooves, the horse's voice and breath, wind, leaves, birds, crickets and the barn. All from field recordings. */
+/** Everything you hear: hooves, water, the horse's voice, breath and grazing, the brush, wind, leaves, birds, crickets, the pond and the barn. All from field recordings. */
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const between = (a, b) => a + Math.random() * (b - a);
-const LOOPS = ['wind', 'leaves', 'crickets', 'grassair'];
+const LOOPS = ['wind', 'leaves', 'crickets', 'grassair', 'pond'];
 const CLICK = 0.0505; // where the marker click sits in the one-shot file, seconds
 const HOOF = { grass: 1.3, dirt: 1.35, wood: 1.0 };
 const LOOSE = { dirt: ['grit', 1.25], grass: ['blades', 0.7] }; // what the hoof stirs up, and how loud
 // name -> [level, how much of the barn echo it picks up]
-const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1] };
+const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1], sigh: [0.65, 1], yawn: [0.7, 1], sip: [0.6, 1], tear: [0.5, 1], chew: [0.65, 1] };
+const STEP = 0.015; // loudness envelope step, seconds
+const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42 }; // for when nothing has loaded
+const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
 
 export class Sound {
   constructor() {
@@ -33,6 +36,11 @@ export class Sound {
     this._cricketAt = 0;
     this._tick = 1;
     this._gait = '';
+    this._envelopes = new Map(); // take -> loudness over time, worked out once
+    this._splash = -1;
+    this._dripAt = 0;
+    this._herdAt = 0;
+    this._brushAt = 0;
   }
 
   /** Fetches and decodes. Never throws: a missing file only leaves that sound out. */
@@ -137,6 +145,9 @@ export class Sound {
     this.thumpBus = filter('lowpass', 130, this.dry, 0.8);
     this.horseBus = gain(1, this.dry);
     this.birdBus = filter('lowpass', 7500, this.muffle);
+    this.mudBus = filter('lowpass', 650, this.dry); // the soft thud under a splash
+    this.herdTone = filter('lowpass', 500, this.muffle);
+    this.herdVoices = HERD_LEVEL.map((v) => gain(v, this.herdTone));
 
     // fixed voices, so a footfall only has to make its source
     for (let i = 0; i < 12; i++) {
@@ -230,22 +241,16 @@ export class Sound {
     this._source(take, rate, when, g).onended = () => { g.disconnect(); end.disconnect(); };
   }
 
-  hoof({ surface = 'grass', strength = 0.5, speed = 0, fore = true, pan = 0 } = {}) {
+  /** One footfall; surface 'water' splashes, and depth (meters) makes it heavier. */
+  hoof({ surface = 'grass', strength = 0.5, speed = 0, fore = true, pan = 0, depth = 0.1 } = {}) {
     if (!this._live()) return;
+    if (surface === 'water' && this.index.sprite.splash) return this._wade(clamp(strength, 0, 1), speed, fore, clamp(pan, -1, 1), clamp(depth / 0.35, 0, 1));
     const kind = this.index.sprite[surface] ? surface : 'grass', take = this._take(kind);
     if (!take) return;
     const now = this.ctx.currentTime, pace = clamp(speed / 12, 0, 1), hard = clamp(strength, 0, 1);
     const level = HOOF[kind] * (0.4 + 0.6 * hard) * (0.6 + 0.4 * pace) * (fore ? 1 : 0.74) * between(0.88, 1.12);
     const rate = (1.07 - 0.2 * pace) * between(0.95, 1.05) * (fore ? 1 : 0.95); // heavier and deeper the faster he goes
-    const v = this._voices[this._next];
-    this._next = (this._next + 1) % this._voices.length;
-    const bus = fore ? this.hoofBus : this.hindBus, out = v.p || v.g;
-    if (v.bus !== bus) { out.disconnect(); out.connect(bus); v.bus = bus; }
-    v.g.gain.cancelScheduledValues(now);
-    v.g.gain.setValueAtTime(level, now);
-    if (v.p) v.p.pan.setValueAtTime(clamp(pan, -1, 1) * 0.7, now);
-    this._source(take, rate, now, v.g);
-    this.counts.hoof++;
+    this._fall(take, level, rate, pan, fore ? this.hoofBus : this.hindBus, now);
 
     const [stir, much] = LOOSE[kind] ?? [];
     if (stir && this.index.sprite[stir]) { // the ground gives a moment after the strike; at speed the hoof also throws some of it up behind
@@ -264,11 +269,42 @@ export class Sound {
       }
     }
 
-    // one breath to each stride: taken on the first forefoot down after the gap
-    if (fore) {
-      if (this._working(speed) && now - this._lastFore > 0.22 && now - this._lastBreath > 0.34) this._breath(now + 0.02, clamp(1.45 - speed * 0.04, 0.9, 1.3));
-      this._lastFore = now;
+    if (fore) this._stride(speed, now);
+  }
+
+  /** Plays a footfall on the next of the fixed voices. */
+  _fall(take, level, rate, pan, bus, now) {
+    const v = this._voices[this._next];
+    this._next = (this._next + 1) % this._voices.length;
+    const out = v.p || v.g;
+    if (v.bus !== bus) { out.disconnect(); out.connect(bus); v.bus = bus; }
+    v.g.gain.cancelScheduledValues(now);
+    v.g.gain.setValueAtTime(level, now);
+    if (v.p) v.p.pan.setValueAtTime(clamp(pan, -1, 1) * 0.7, now);
+    this._source(take, rate, now, v.g);
+    this.counts.hoof++;
+  }
+
+  /** The splash takes run from light to heavy, so how hard and deep he steps picks along them. */
+  _wade(hard, speed, fore, pan, deep) {
+    const list = this.index.sprite.splash, now = this.ctx.currentTime, pace = clamp(speed / 8, 0, 1);
+    const force = clamp(0.45 * hard + 0.35 * pace + 0.3 * deep, 0, 1);
+    let i = clamp(Math.round(force * (list.length - 1) + between(-1.4, 1.4)), 0, list.length - 1);
+    if (i === this._splash) i = i ? i - 1 : 1;
+    this._splash = i;
+    this._fall(list[i], (0.45 + 0.6 * force) * (fore ? 1 : 0.78) * between(0.88, 1.12), between(0.93, 1.07) * (1.05 - 0.12 * deep), pan, this.hoofBus, now);
+    this._shot('dirt', (0.35 + 0.4 * hard) * (1 - 0.5 * deep), pan * 0.7, between(0.75, 0.88), this.mudBus, now);
+    if (speed < 7 && now >= this._dripAt && Math.random() < 0.2 + 0.25 * deep) { // water running off a lifted foot
+      this._dripAt = now + between(0.7, 1.5);
+      this._shot('drip', between(0.35, 0.65), pan * 0.7, between(0.9, 1.15), this.hoofBus, now + between(0.2, 0.38));
     }
+    if (fore) this._stride(speed, now);
+  }
+
+  /** One breath to each stride: taken on the first forefoot down after the gap. */
+  _stride(speed, now) {
+    if (this._working(speed) && now - this._lastFore > 0.22 && now - this._lastBreath > 0.34) this._breath(now + 0.02, clamp(1.45 - speed * 0.04, 0.9, 1.3));
+    this._lastFore = now;
   }
 
   _working(speed) {
@@ -281,10 +317,75 @@ export class Sound {
     this.counts.breath++;
   }
 
-  play(name) {
-    if (!this._live() || !VOICE[name]) return;
-    const take = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
-    this._shot(take, VOICE[name][0], 0, between(0.96, 1.03), this.horseBus);
+  /** His voice and mouth noises; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
+  play(name, { far = 0, pan = 0, rate = 1, level = 1 } = {}) {
+    if (!VOICE[name] || !(level > 0) || !(rate > 0)) return null;
+    const kind = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
+    const take = this.index && this._take(kind), speed = rate * between(0.96, 1.03), away = Math.max(0, far), late = away / 340;
+    if (take && this._live()) {
+      const c = this.ctx, g = c.createGain(), nodes = [g];
+      g.gain.value = (VOICE[name][0] * level) / (1 + away / 25);
+      const link = (node) => { nodes[nodes.length - 1].connect(node); nodes.push(node); };
+      if (away > 1) { const air = c.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(900, 16000 / (1 + away / 25)); air.Q.value = 0.4; link(air); }
+      if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); link(p); }
+      nodes[nodes.length - 1].connect(away > 8 ? this.muffle : this.horseBus); // a far call is outdoors, not in his stall
+      this._source(take, speed, c.currentTime + late, g).onended = () => { for (const n of nodes) n.disconnect(); };
+    }
+    const envelope = take && this._envelope(take), length = take ? take[1] : TYPICAL[name], seconds = length / speed + late;
+    return {
+      seconds,
+      loud: (t) => {
+        const at = (t - late) * speed;
+        if (!(at >= 0 && at < length)) return 0;
+        if (!envelope) return Math.sin((Math.PI * at) / length) * (0.75 + 0.25 * Math.sin(at * 38)); // a plausible mouthful
+        const k = at / STEP, i = k | 0, a = envelope[Math.min(i, envelope.length - 1)], b = envelope[Math.min(i + 1, envelope.length - 1)];
+        return a + (b - a) * (k - i);
+      },
+    };
+  }
+
+  /** RMS of a take in 15 ms steps, quick to open and slower to close, scaled so its loudest is 1. */
+  _envelope(take) {
+    let env = this._envelopes.get(take);
+    if (env || !this.buffers.shots) return env || null;
+    const b = this.buffers.shots, d = b.getChannelData(0), step = STEP * b.sampleRate, from = Math.max(0, take[0] + this.offset) * b.sampleRate;
+    env = new Float32Array(Math.ceil(take[1] / STEP));
+    let held = 0, top = 1e-9;
+    for (let k = 0; k < env.length; k++) {
+      const i0 = Math.round(from + k * step), i1 = Math.min(d.length, Math.round(from + Math.min((k + 1) * step, take[1] * b.sampleRate)));
+      let sum = 0;
+      for (let i = i0; i < i1; i++) sum += d[i] * d[i];
+      const rms = Math.sqrt(sum / Math.max(1, i1 - i0));
+      held += (rms - held) * (rms > held ? 0.8 : 0.45);
+      env[k] = held;
+      top = Math.max(top, held);
+    }
+    for (let k = 0; k < env.length; k++) env[k] /= top;
+    this._envelopes.set(take, env);
+    return env;
+  }
+
+  /** One stroke of the brush down his coat; calls while a stroke is still sounding are ignored. */
+  brush(strength = 0.6) {
+    if (!this._live() || this.ctx.currentTime < this._brushAt) return; // the hand reports many times a second: one stroke at a time
+    const s = clamp(strength, 0, 1);
+    this._brushAt = this.ctx.currentTime + between(0.3, 0.38) - 0.08 * s;
+    this._shot('brush', 0.25 + 0.55 * s, between(-0.12, 0.12), between(0.9, 1.02) + 0.12 * s, this.horseBus);
+  }
+
+  /** A soft rumble of other hooves, far in meters. Lasts about a second; call as often as you like while they run. */
+  herd(far = 40, speed = 8) {
+    if (!this._live()) return;
+    const now = this.ctx.currentTime, away = Math.max(0, far);
+    if (now < this._herdAt - 0.15) return;
+    const from = Math.max(now + away / 340, this._herdAt + away / 340), loud = away < 25 ? 2 : away < 70 ? 1 : 0;
+    this.herdTone.frequency.setTargetAtTime(Math.max(180, 900 / (1 + away / 60)), now, 0.3);
+    const beats = Math.round(clamp(5 + speed * 1.3, 6, 24)); // several horses, so no clean rhythm
+    for (let i = 0; i < beats; i++) {
+      const take = this._take('dirt');
+      if (take) this._source(take, between(0.55, 0.8), from + (i + between(0, 0.9)) / beats, this.herdVoices[Math.max(0, loud - (Math.random() < 0.4 ? 1 : 0))]);
+    }
+    this._herdAt = Math.max(now, this._herdAt) + 1;
   }
 
   setMuted(b) {
@@ -298,7 +399,7 @@ export class Sound {
     else this._wake();
   }
 
-  update(dt, { speed = 0, effort = 0, gust = 1, woods = 0, indoors = 0, gait = '' } = {}) {
+  update(dt, { speed = 0, effort = 0, gust = 1, woods = 0, indoors = 0, gait = '', pond = 0 } = {}) {
     if (!this.ctx) return;
     // blown after a run and slow to settle
     this._fatigue += (effort - this._fatigue) * Math.min(1, dt / (effort > this._fatigue ? 7 : 16));
@@ -308,7 +409,7 @@ export class Sound {
     const now = this.ctx.currentTime;
 
     this._tick += dt;
-    if (this._tick > 0.08) { this._tick = 0; this._mix(speed, clamp(gust, 0, 2), clamp(woods, 0, 1), clamp(indoors, 0, 1), now); }
+    if (this._tick > 0.08) { this._tick = 0; this._mix(speed, clamp(gust, 0, 2), clamp(woods, 0, 1), clamp(indoors, 0, 1), clamp(pond, 0, 1), now); }
 
     // puffing after the run, slower and quieter as he recovers
     if (!this._working(speed) && this._fatigue > 0.16 && now >= this._breathAt && now - this._lastBreath > 0.6) {
@@ -340,10 +441,10 @@ export class Sound {
     }
   }
 
-  _mix(speed, gust, woods, indoors, now) {
+  _mix(speed, gust, woods, indoors, pond, now) {
     const set = (param, v, slow = 0.25) => param.setTargetAtTime(v, now, slow);
     const rush = clamp(speed / 13, 0, 1) ** 2; // air past the ears
-    const { wind, leaves, crickets, grassair } = this._loops;
+    const { wind, leaves, crickets, grassair, pond: frogs } = this._loops;
     if (wind) {
       set(wind.out.gain, (0.07 + 0.18 * gust) * (1 - 0.35 * woods) + 0.5 * rush, 0.35);
       set(wind.tone.frequency, 500 + 1100 * gust + 6500 * rush, 0.35);
@@ -354,6 +455,7 @@ export class Sound {
     }
     if (crickets) set(crickets.out.gain, 0.28 * (1 - 0.6 * clamp(speed / 9, 0, 1)) * (1 - 0.3 * woods), 0.8);
     if (grassair) set(grassair.out.gain, 0.35 + 0.15 * gust, 0.5);
+    if (frogs) set(frogs.out.gain, 0.45 * pond ** 1.5 * (1 - 0.5 * clamp(speed / 9, 0, 1)), 0.7);
     set(this.muffle.frequency, 18000 * (650 / 18000) ** indoors, 0.2);
     set(this.outside.gain, 1 - 0.55 * indoors, 0.2);
     set(this.roomSend.gain, 0.6 * indoors, 0.15);

@@ -1,9 +1,9 @@
-/** Dust and bits of turf kicked up by his hooves. */
+/** Dust and bits of turf kicked up by his hooves, and the spray when he goes through water. */
 import * as THREE from 'three/webgpu';
-import { attribute, float, positionLocal, smoothstep, uv, vec3, vec4, cameraViewMatrix, cameraProjectionMatrix, modelWorldMatrix, varying, mix } from 'three/tsl';
+import { attribute, float, positionLocal, smoothstep, uv, vec3, vec4, cameraViewMatrix, cameraProjectionMatrix, modelWorldMatrix, varying, mix, vec2 } from 'three/tsl';
 import { onShift, ripple, share } from '../world/space.js';
 
-const MANY = 90;
+const MANY = 90, DROPS = 900;
 export class Dust {
   constructor(scene) {
     const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
@@ -26,6 +26,7 @@ export class Dust {
     scene.add(this.mesh);
     this.puffs = Array.from({ length: MANY }, () => ({ life: 0, all: 1, x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, r: 0, dirt: 0 }));
     this.next = 0;
+    this.spray = new Spray(scene);
     onShift((dx, dz) => { for (const p of this.puffs) { p.x += dx; p.z += dz; } });
   }
 
@@ -38,7 +39,11 @@ export class Dust {
     }
   }
 
+  /** A hoof goes into water whose surface is at height `level`. */
+  splash(at, level, speed, ahead) { this.spray.burst(at, level, speed, ahead); }
+
   update(dt) {
+    this.spray.update(dt);
     const w = share.wind.value;
     this.puffs.forEach((p, i) => {
       if (p.life > 0) {
@@ -52,5 +57,47 @@ export class Dust {
       this.look.setXY(i, k * k * (p.thick ?? 0), p.dirt);
     });
     this.at.needsUpdate = this.look.needsUpdate = true;
+  }
+}
+
+/** Drops of water: thrown up and out by a hoof, falling at 9.8 m/s2, gone where they meet the surface again. */
+class Spray {
+  constructor(scene) {
+    const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
+    this.at = new THREE.InstancedBufferAttribute(new Float32Array(DROPS * 4), 4).setUsage(THREE.DynamicDrawUsage); // x y z size
+    this.way = new THREE.InstancedBufferAttribute(new Float32Array(DROPS * 4), 4).setUsage(THREE.DynamicDrawUsage); // velocity, opacity
+    g.setAttribute('drop', this.at); g.setAttribute('way', this.way);
+    g.instanceCount = DROPS;
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }), drop = attribute('drop', 'vec4'), way = attribute('way', 'vec4');
+    const run = cameraViewMatrix.mul(vec4(way.xyz, 0)).xy, fast = run.length().add(0.001), along = run.div(fast), across = along.yx.mul(vec2(1, -1)); // drawn out along its flight, as the eye sees it
+    const p = positionLocal.xy, flat = across.mul(p.x).add(along.mul(p.y).mul(fast.mul(0.9).add(1))).mul(drop.w);
+    m.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(drop.xyz, 1)).add(vec4(flat, 0, 0)));
+    const c = uv().sub(0.5).length().mul(2);
+    m.colorNode = vec3(0.36, 0.41, 0.45).mul(share.sunlight.mul(0.9).add(0.45)).add(share.sunlight.mul(smoothstep(0.55, 0, uv().sub(vec2(0.4, 0.6)).length().mul(3)).mul(1.6)));
+    m.opacityNode = smoothstep(1, 0.35, c).mul(way.w);
+    this.mesh = new THREE.Mesh(g, m);
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 3; this.mesh.visible = false;
+    scene.add(this.mesh);
+    this.all = Array.from({ length: DROPS }, () => ({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, level: 0 }));
+    this.next = 0;
+    onShift((dx, dz) => { for (const d of this.all) { d.x += dx; d.z += dz; } });
+  }
+
+  burst(at, level, speed, ahead) {
+    const n = Math.round(Math.min(100, 10 + speed * 11)), up = 0.7 + Math.min(speed, 9) * 0.28;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, out = (0.25 + Math.random() * 0.75) * (0.35 + speed * 0.13), d = this.all[this.next = (this.next + 1) % DROPS];
+      Object.assign(d, { on: true, level, x: at.x + Math.cos(a) * 0.06, y: level + 0.01, z: at.z + Math.sin(a) * 0.06, vx: Math.cos(a) * out + ahead.x * speed * 0.3, vz: Math.sin(a) * out + ahead.z * speed * 0.3, vy: up * (0.35 + Math.random() * 0.8), r: 0.004 + Math.random() ** 5 * 0.022 });
+    }
+  }
+
+  update(dt) {
+    let any = false;
+    this.all.forEach((d, i) => {
+      if (d.on) { any = true; const k = Math.exp(-0.5 * dt); d.vy -= 9.81 * dt; d.vx *= k; d.vz *= k; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; if (d.y < d.level) d.on = false; }
+      this.at.setXYZW(i, d.x, d.y, d.z, d.on ? d.r : 0); this.way.setXYZW(i, d.vx, d.vy, d.vz, d.on ? 0.62 : 0);
+    });
+    this.mesh.visible = any;
+    this.at.needsUpdate = this.way.needsUpdate = true;
   }
 }

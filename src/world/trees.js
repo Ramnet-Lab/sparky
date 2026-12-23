@@ -1,7 +1,7 @@
 /** The trees of the country: where each one stands, which level of detail it wears, and what he cannot walk through. */
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
-import { bare, height, noise, normal, random, woods } from './height.js';
+import { bare, height, noise, normal, pond, random, shore, woods } from './height.js';
 import { onShift, origin } from './space.js';
 import { grow, SPECIES } from './tree-grow.js';
 import { bake, makeFar, makeNear } from './tree-look.js';
@@ -157,6 +157,8 @@ export class Trees {
     const x = (i + 0.12 + 0.76 * random(i, j, 1)) * CELL, z = (j + 0.12 + 0.76 * random(i, j, 2)) * CELL;
     const barn = Math.hypot(x, z - 10);
     if (barn < 34 || bare(x, z) > 0.02 || (z > 0 && z < 260 && Math.abs(x - 9 * Math.sin(z / 55)) < 8)) return;
+    const wet = pond(x, z);
+    if (wet && shore(wet, x, z) < 1.45) return;
     const w = woods(x, z), r = random(i, j, 3), pick = random(i, j, 4);
     let kind = null, size = 0.74 + 0.44 * random(i, j, 5);
     if (r < smooth(0.04, 0.75, w) * 0.78) {

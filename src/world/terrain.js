@@ -160,7 +160,8 @@ export class Terrain {
     col = col.mul(mix(vec3(1), vec3(0.62, 0.58, 0.55), smoothstep(0.2, 0.7, wood).mul(float(1).sub(distant))));
 
     // Barn yard and track: pale packed dirt with small stones, ragged where grass creeps in.
-    const worn = soil.add(noise(9, 0.71).a.sub(0.5).mul(0.55)).add(thatchTex.g.sub(1).mul(0.16));
+    const wet = smoothstep(1.05, 1.75, soil.add(small.sub(0.5).mul(0.3)));
+    const worn = clamp(soil, 0, 1).add(noise(9, 0.71).a.sub(0.5).mul(0.55)).add(thatchTex.g.sub(1).mul(0.16));
     // the track keeps a grassy crown between two ruts; same bend as bare() in height.js
     const bend = sin(xz.y.div(55)).mul(9).mul(smoothstep(20, 90, xz.y));
     const hump = smoothstep(0.55, 0.15, abs(xz.x.sub(bend)).add(small.sub(0.5).mul(0.5))).mul(smoothstep(16, 30, xz.y));
@@ -169,6 +170,7 @@ export class Terrain {
     // trampled: darker churned patches between hard pale crust
     const churn = smoothstep(0.38, 0.68, noise(11, 0.19).a.add(noise(2.9, 0.47).a.sub(0.5).mul(0.6)));
     col = mix(col, dust.mul(max(dirtTex.mul(1.35).sub(0.35), vec3(0.25))).mul(mix(1, 0.72, churn)), bareness);
+    col = mix(col, vec3(0.062, 0.043, 0.026).mul(dirtTex.mul(0.7).add(0.3)), wet); // dark mud where the pond laps
 
     // Rock only where the far ridges are steepest.
     const steep = float(1).sub(N.y).add(mid.sub(0.5).mul(0.07)).add(small.sub(0.5).mul(0.03));

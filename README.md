@@ -6,11 +6,15 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 
 | | Ride | Look | More |
 | --- | --- | --- | --- |
-| Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him |
-| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, P photo, M sound |
-| Gamepad | Left stick | Right stick | Y view, X call, View photo, Menu settings, B back |
+| Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
+| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, R automatic, P photo, M sound |
+| Gamepad | Left stick | Right stick | Y view, X call, A pat, LB brush, RB automatic, View photo, Menu settings, B back |
 
 There are four views (behind him, beside him, on his back, free), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
+
+**Automatic** (the horseshoe button) lets him go his own way. He wanders, runs, grazes, wades in for a drink and goes to see the wild horses. Take over whenever you like; he carries on by himself 30 seconds after you let go.
+
+**The brush** works anywhere on him. He likes his rump done best, and turns it to you when he wants it.
 
 ## How he moves
 
@@ -27,6 +31,8 @@ There is no looped animation sliding over a floor. His body is a mass that only 
 
 - Terrain, tracks, fences, woods and every blade of grass come from one seed and are built around him as he goes. The ground is put back under the origin every so often, so a long ride stays steady.
 - One wind moves the grass, the trees, his mane and the sound.
+- Ponds turn up every so often, with mirrored banks and cattails. He can wade or run through them, and the water slows him down.
+- A band of wild horses grazes somewhere out there. They look up, call back, and run if he comes at them too fast.
 - Every hoofbeat you hear is a hoof landing.
 - On a fast graphics card the picture is ray traced: soft sun shadows, and light that bounces between him, the barn and the ground. Browsers offer no access to ray-tracing hardware, so the rays are followed in ordinary shader code. Other devices get shadow maps.
 

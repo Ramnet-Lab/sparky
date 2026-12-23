@@ -1,0 +1,199 @@
+/** The small things a horse does: chewing, sipping, neighing, blinking, listening, swatting flies, enjoying a brush. */
+import * as THREE from 'three/webgpu';
+import { noise } from '../world/height.js';
+
+const { clamp } = THREE.MathUtils, rand = (a, b) => a + Math.random() * (b - a), near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const bump = (t) => (t > 0 && t < 1 ? Math.sin(Math.PI * t) : 0);
+const MOUTH = { // how each voice shapes his face: jaw, upper lip, lower lip, nostrils, head up
+  whinny: { jaw: 0.72, lift: 0.55, droop: 0.45, flare: 1, up: 0.34 }, nicker: { jaw: 0.10, lift: 0.18, droop: 0.12, flare: 1, up: 0.03 },
+  snort: { jaw: 0.05, lift: 0.35, droop: 0.4, flare: 1.4, up: -0.06, flutter: 1 }, sigh: { jaw: 0.08, lift: 0.1, droop: 0.55, flare: 0.8, up: -0.05, flutter: 0.35 },
+  yawn: { jaw: 1, lift: 0.95, droop: 0.9, flare: 0.5, up: 0.16, shut: 1 }, shake: { jaw: 0.04, lift: 0.2, droop: 0.5, flare: 0.3, up: 0, flutter: 0.8 },
+};
+
+export class Habits {
+  /** `sip(x, z)`: his lips touch the water there. */
+  constructor({ stride, face, sound, sip = () => {} }) {
+    Object.assign(this, { stride, face, sound, sip });
+    this.act = 'none'; // none, graze, drink
+    this.t = 0; // seconds into it
+    this.voice = null;
+    this.blink = 2; this.lash = 1; this.fly = rand(6, 14); this.swat = 1; this.quiet = rand(20, 45);
+    this.beat = 0; this.beats = 0; this.chews = 0; this.phase = 'bite'; this.held = 0;
+    this.joy = 0; this.where = null; this.loved = 0; this.clock = rand(0, 99);
+    this.ear = [{ at: 0, next: 1, to: 0 }, { at: 0, next: 2, to: 0 }];
+    this.point = null; // the direction, from his nose, of what he listens to
+    this.mouth = new THREE.Vector3();
+    this.tuft = tuft(face.jaw2.frame); face.jaw2.add(this.tuft);
+  }
+
+  /** He says something, and his mouth says it with him. */
+  say(kind, how = {}) {
+    if (this.voice && this.voice.t < this.voice.long * 0.8) return;
+    const heard = this.sound.play(kind, how), long = heard?.seconds ?? { whinny: 2.2, nicker: 1.2, snort: 0.8, yawn: 3, sigh: 1.6, shake: 1.4 }[kind] ?? 1;
+    this.voice = { kind, t: 0, long: kind === 'yawn' ? Math.max(long, 3.2) : kind === 'shake' ? Math.max(1.5, long) : long, loud: heard?.loud, level: 0 };
+    this.quiet = rand(35, 90);
+  }
+
+  /** The brush went over him here. */
+  stroke({ part, speed }) { this.where = part; this.loved = 0.9; this.joy = Math.min(1, this.joy + Math.min(speed, 1.2) * 0.012 * (part === 'rump' ? 2 : part === 'leg' || part === 'face' ? 0.5 : 1)); }
+
+  set(act) { if (act !== this.act) { this.act = act; this.t = 0; this.phase = 'bite'; this.beat = 0; this.chews = 0; } }
+
+  update(dt, { effort = 0, gone = false } = {}) {
+    const s = this.stride, w = this.face.want, toss = s.toss, still = s.speed < 0.3;
+    this.clock += dt; this.t += dt;
+    const c = this.clock;
+    this.loved = Math.max(0, this.loved - dt); this.joy = Math.max(0, this.joy - dt * (this.loved ? 0 : 0.06));
+    const bliss = this.loved ? this.joy : this.joy * 0.6;
+    for (const k in w) w[k] = 0;
+    let yaw = 0, pitch = 0, roll = 0, tail = 0, up = 0;
+
+    // breath in the nostrils, harder after a run
+    w.flare = 0.12 + effort * 0.8 + (0.1 + 0.35 * effort) * Math.sin(c * (1.4 + 7 * effort));
+    // eating and drinking
+    this.face.chewing = 0;
+    const down = s.bow.a;
+    if (this.act === 'graze' && still) this.eat(dt, down, w);
+    else if (this.act === 'drink' && still) this.drink(dt, down, w);
+    else if (this.chews > 0) this.chew(dt, w); // the last mouthful is finished on the way
+    else this.held = Math.max(0, this.held - dt * 2);
+    this.tuft.scale.setScalar(Math.max(0.001, this.held)); this.tuft.visible = this.held > 0.02;
+
+    // idle lips are never quite still
+    w.lift += 0.05 * noise(c * 0.9, 1.5); w.side += 0.12 * noise(c * 0.7, 8.5);
+
+    // blinking
+    this.blink -= dt;
+    if (this.blink < 0) { this.lash = 0; this.blink = Math.random() < 0.18 ? 0.35 : rand(2.2, 7); }
+    this.lash += dt / 0.24;
+    const lid = Math.max(bump(this.lash) * 1.25, bliss * 0.5 + 0.12 * bliss * Math.sin(c * 0.6), effort * 0.0);
+
+    // ears turn one at a time, toward whatever is worth hearing
+    for (const [i, e] of this.ear.entries()) {
+      const side = i ? -1 : 1;
+      e.next -= dt;
+      if (e.next < 0) { e.next = rand(0.7, 4.5); e.to = this.point !== null && Math.random() < 0.8 ? clamp(near(this.point) * side, -0.3, 1.9) : Math.random() < 0.55 ? rand(-0.15, 0.25) : rand(0.5, 1.7); }
+      w[i ? 'earR' : 'earL'] = still ? e.to * (1 - bliss) + 0.95 * bliss : e.to * 0.35;
+      w[i ? 'pinR' : 'pinL'] = clamp((s.speed - 8) / 6, 0, 0.55) + 0.3 * bliss;
+    }
+
+    // flies: a swish of the tail, now and then a stamp of the ear
+    this.fly -= dt;
+    if (this.fly < 0 && s.speed < 2.5) { this.fly = rand(5, 16); this.swat = 0; this.way = Math.random() < 0.5 ? -1 : 1; if (Math.random() < 0.4) this.ear[Math.random() < 0.5 ? 0 : 1].next = 0; }
+    this.swat += dt / 1.5;
+    if (this.swat < 1) tail += Math.sin(this.swat * Math.PI * 3) * (1 - this.swat) * 0.95 * this.way;
+    up += clamp((s.speed - 3) / 8, 0, 0.5);
+
+    // what a brush does to him
+    if (bliss > 0.02) {
+      const p = this.where, itch = Math.sin(c * 15) * Math.max(0, noise(c * 0.8, 4.2) + 0.25);
+      if (p === 'rump') { up += 0.5 * bliss; tail += 0.35 * bliss; w.lift += bliss * (0.5 + 0.25 * itch); w.side += bliss * 0.9 * noise(c * 1.6, 2.2); w.droop += 0.4 * bliss; pitch += 0.05 * bliss; }
+      else if (p === 'back' || p === 'mane') { w.lift += bliss * (0.4 + 0.3 * itch); w.side += bliss * noise(c * 1.8, 2.2); w.droop += 0.25 * bliss; }
+      else if (p === 'belly') { if (Math.sin(c * 0.9) > 0.7) tail += Math.sin(c * 7) * 0.5; w.pinL += 0.15; w.pinR += 0.15; }
+      else w.droop += 0.65 * bliss;
+    }
+
+    // the voice, with the mouth moving as loud as it sounds
+    const v = this.voice;
+    if (v) {
+      v.t += dt;
+      const m = MOUTH[v.kind] ?? MOUTH.nicker, k = clamp(v.t / v.long, 0, 1), body = Math.min(1, Math.sin(Math.PI * k) * 1.8);
+      const loud = v.kind === 'yawn' || !v.loud ? body : clamp(v.loud(v.t) * 1.5, 0, 1);
+      v.level += (loud - v.level) * (1 - Math.exp(-dt * 18));
+      const l = v.level * 0.75 + body * 0.25, f = m.flutter ? Math.sin(c * 62) * m.flutter * v.level : 0;
+      w.jaw = Math.max(w.jaw, m.jaw * l); w.lift += (m.lift + f * 0.5) * l; w.droop += (m.droop - f * 0.5) * l; w.flare += m.flare * l;
+      if (m.shut) this.shut = body; else this.shut = 0;
+      pitch -= m.up * body;
+      if (v.kind === 'yawn') { w.side += Math.sin(k * 7) * 0.8 * body; }
+      if (v.kind === 'shake') { const a = Math.sin(v.t * 23) * body; roll = a * 0.42; yaw = Math.sin(v.t * 23 + 0.9) * body * 0.14; w.pinL += body * 0.5; w.pinR += body * 0.5; }
+      if (v.t > v.long) { this.voice = null; this.shut = 0; }
+    }
+    w.blinkL = w.blinkR = clamp(Math.max(lid, this.shut ?? 0), 0, 1);
+
+    // left to himself he speaks up now and then
+    this.quiet -= dt;
+    if (this.quiet < 0 && !gone && this.act === 'none' && !this.voice) {
+      const r = Math.random();
+      this.say(s.speed > 6 ? 'snort' : still ? (bliss > 0.2 ? 'sigh' : r < 0.26 ? 'nicker' : r < 0.46 ? 'snort' : r < 0.6 ? 'yawn' : r < 0.78 ? 'shake' : r < 0.88 ? 'sigh' : 'whinny') : r < 0.45 ? 'snort' : r < 0.72 ? 'nicker' : 'whinny');
+    }
+    toss.yaw = yaw; toss.pitch += (pitch - toss.pitch) * (1 - Math.exp(-dt * 6)); toss.roll = roll;
+    this.face.tail.swing = tail; this.face.tail.lift += (up - this.face.tail.lift) * (1 - Math.exp(-dt * 3));
+    this.face.update(dt);
+  }
+
+  /** Lips gather, teeth nip, the head gives a small tug; then he chews with his lips parted. */
+  eat(dt, down, w) {
+    if (this.phase === 'bite') {
+      if (down < 0.75) { if (this.chews > 0) this.chew(dt, w); return; }
+      this.beat += dt;
+      const t = this.beat;
+      if (t < 1.1) { w.lift = 0.35 + 0.45 * Math.sin(t * 17); w.droop = 0.3 + 0.2 * Math.sin(t * 17 + 2); w.side = Math.sin(t * 6.5) * 1.1; w.jaw = 0.14 + 0.08 * Math.sin(t * 17); }
+      else if (t < 1.5) {
+        w.jaw = 0.02; w.lift = 0.6; w.droop = 0.4;
+        if (!this.torn) { this.torn = true; this.sound.play('tear', { level: 0.9 }); }
+        this.stride.toss.pitch -= dt * 0.9; this.stride.toss.roll = 0.05 * Math.sin((t - 1.1) * 16);
+        this.held = 1;
+      } else { this.torn = false; this.beat = 0; this.bites = (this.bites ?? 0) + 1; if (this.bites >= 3) { this.bites = 0; this.phase = 'chew'; this.chews = Math.round(rand(9, 15)); } }
+      return;
+    }
+    this.chew(dt, w);
+    if (this.chews <= 0) this.phase = 'bite';
+  }
+
+  /** The lower jaw swings down and out to one side, then grinds back across: about 1.3 times a second. */
+  chew(dt, w) {
+    const was = this.beat;
+    this.beat += dt * 1.3;
+    const p = this.beat % 1, a = p * Math.PI * 2;
+    w.jaw = 0.1 * (1 - Math.cos(a)); w.side = 0.95 * Math.sin(a) * (this.left ??= Math.random() < 0.5 ? 1 : -1);
+    w.lift = 0.55 + 0.26 * Math.sin(a + 0.6); w.droop = 0.5 + 0.2 * Math.sin(a - 0.8);
+    this.face.chewing = 1;
+    this.held = Math.max(0, this.held - dt * 0.13);
+    if (Math.floor(this.beat) > Math.floor(was)) { this.chews--; this.sound.play('chew', { level: 0.8 }); if (this.chews <= 0) { this.beat = 0; this.held = 0; this.left = null; } }
+  }
+
+  /** Lets his head down until the lips touch water that stands at height `level`, and keeps it there. */
+  sup(dt, level, wetAt) {
+    const lip = this.face.lipL.bone.getWorldPosition(this.mouth), off = lip.y - (level - 0.004), s = this.stride;
+    this.reach = clamp((this.reach ?? 0.6) + clamp(off * 1.6, -0.5, 0.35) * dt, 0.3, 1.14);
+    s.graze = this.reach;
+    this.wet = Math.abs(off) < 0.035 && wetAt(lip.x, lip.z);
+  }
+
+  /** Lips nearly shut in the water, a gulp a second, ears nodding with each one. */
+  drink(dt, down, w) {
+    if (!this.wet) return;
+    const was = this.beat;
+    this.beat += dt * 1.05;
+    const p = this.beat % 1, gulp = bump(p / 0.45);
+    w.jaw = 0.03 + 0.07 * gulp; w.lift = -0.12 + 0.1 * gulp; w.droop = 0.12;
+    this.stride.toss.pitch += gulp * dt * 0.05;
+    for (const k of ['pinL', 'pinR']) w[k] += 0.4 * gulp;
+    if (Math.floor(this.beat) > Math.floor(was)) { this.sound.play('sip', { level: 0.9 }); this.face.lipL.bone.getWorldPosition(this.mouth); this.sip(this.mouth.x, this.mouth.z); }
+  }
+}
+
+/** A mouthful of grass sticking out of his lips. */
+function tuft(frame) {
+  const pos = [], col = [], n = 13;
+  for (let i = 0; i < n; i++) {
+    const side = i % 2 ? 1 : -1, r = (k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+    const long = 0.045 + r(1) * 0.055, w = 0.0012 + r(3) * 0.0010, z0 = 1.375 + r(4) * 0.045, x0 = side * (0.024 + r(5) * 0.004), g = r(6);
+    let last = null;
+    for (let j = 0; j <= 5; j++) {
+      const t = j / 5, x = x0 + side * long * (0.35 + 0.35 * r(2)) * (1 - (1 - t) ** 2), y = 1.387 - (z0 - 1.36) * 0.47 + 0.006 * t - long * 0.85 * t ** 2.2, z = z0 + (r(7) - 0.35) * long * 0.9 * t, q = w * (1 - t * 0.9), row = [[x, y, z - q], [x, y, z + q]];
+      if (last) for (const v of [last[0], last[1], row[0], row[0], last[1], row[1]]) { pos.push(...v); const k = 0.6 + 0.6 * t; col.push((0.10 + 0.16 * g) * k, (0.17 + 0.08 * g) * k, 0.03 * k); }
+      last = row;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  const at = new THREE.Vector3(0, 1.372, 1.395);
+  g.translate(-at.x, -at.y, -at.z);
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.7 }));
+  m.frustumCulled = false; m.receiveShadow = true;
+  const holder = new THREE.Group(); // stands where his lips meet; its scale is how full his mouth is
+  new THREE.Matrix4().multiplyMatrices(frame, new THREE.Matrix4().makeTranslation(at)).decompose(holder.position, holder.quaternion, holder.scale);
+  holder.add(m);
+  return holder;
+}

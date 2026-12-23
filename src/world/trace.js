@@ -232,7 +232,8 @@ export class Traced {
   }
 
   build() {
-    const make = () => { const t = new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }); t.texture.generateMipmaps = false; return t; };
+    const half = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.5).floor(); // right from the start: anything already drawn with a buffer keeps hold of it
+    const make = () => { const t = new THREE.RenderTarget(half.x, half.y, { type: THREE.HalfFloatType, depthBuffer: false }); t.texture.generateMipmaps = false; return t; };
     this.raw = make(); this.kept = [make(), make()];
     this.seen = texture(this.kept[0].texture); this.past = texture(this.kept[1].texture);
     this.was = uniform(new THREE.Matrix4()); this.on = uniform(0);

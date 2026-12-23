@@ -19,6 +19,15 @@ Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the
 - [Wind through the Trees](https://freesound.org/s/874603/) by FairhavenCollection
 - [Western Meadowlark](https://freesound.org/s/52089/) by aguasonic
 - [Northern Bobwhite quail](https://freesound.org/s/871301/) by Jon5515
+- [Horse Whinny 1](https://freesound.org/s/322445/) by GoodListener
+- [Moan](https://freesound.org/s/322444/) by GoodListener
+- [Horses Whinnying](https://freesound.org/s/828384/) by iainmccurdy
+- [Horse In Harness 2](https://freesound.org/s/642556/) by Thimblerig
+- [Horse drinking water from a bucket](https://freesound.org/s/328057/) by YleArkisto
+- [Horse eating grass in the barnyard](https://freesound.org/s/328056/) by YleArkisto
+- [Horse Graze 1](https://freesound.org/s/577803/) by DrinkingWindGames
+- [Horse Grazing and Snorting](https://freesound.org/s/819895/) by naturenotesuk
+- [frog pond 01](https://freesound.org/s/766945/) by busabx
 
 The CC0 recordings are listed in [credits.txt](public/sounds/credits.txt).
 
