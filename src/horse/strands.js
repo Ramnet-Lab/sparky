@@ -23,10 +23,10 @@ export function strandGeometry(hair, amount = 1) {
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3(), c = [], S = 12;
   for (const rows of locks) {
     const z = P.getZ(rows[0]), tail = z < -0.3, front = z > 1.05 && Math.abs(P.getX(rows[0])) < 0.05 && rows.length < 13;
-    const count = Math.round((tail ? 15 : front ? 15 : 11) * amount);
+    const count = Math.round((tail ? 20 : front ? 15 : 11) * amount);
     const tufts = [R() - 0.5, R() - 0.5, R() - 0.5];
     for (let k = 0; k < count; k++) {
-      const e = R() - 0.5, to = tufts[(R() * 3) | 0], lift = (R() - 0.25) * 0.007, bright = R(), reach = tail ? 0.62 + 0.38 * Math.sqrt(R()) : 0.42 + 0.58 * Math.sqrt(R()), wob = R() * 6.3, amp = 0.002 + 0.006 * R();
+      const e = R() - 0.5, to = tufts[(R() * 3) | 0], lift = (R() - 0.25) * 0.007, bright = R(), reach = tail ? 0.62 + 0.38 * Math.sqrt(R()) : 0.42 + 0.58 * Math.sqrt(R()), wob = R() * 6.3, amp = (0.002 + 0.006 * R()) * (tail && k % 7 === 0 ? 3 : 1);
       c.length = 0;
       const base = pos.length / 3;
       for (let s = 0; s <= S; s++) {
@@ -109,8 +109,9 @@ export function coatHairGeometry(coat, count) {
     n.normalize();
     q.crossVectors(n, f).normalize();
     f.addScaledVector(q, (R() - 0.5) * 0.5).normalize();                      // no two hairs lie quite alike
-    pos.set([v.x, v.y, v.z], k * 3); nor.set([n.x, n.y, n.z], k * 3); tan.set([f.x, f.y, f.z, 1], k * 4); uv.set([ux, uy], k * 2);
+    pos.set([v.x, v.y, v.z], k * 3); nor.set([n.x, n.y, n.z], k * 3); uv.set([ux, uy], k * 2);
     const s = id[big];
+    tan.set([f.x, f.y, f.z, s], k * 4); // and the skin point it grows by
     si.set([SI.getX(s), SI.getY(s), SI.getZ(s), SI.getW(s)], k * 4); sw.set([SW.getX(s), SW.getY(s), SW.getZ(s), SW.getW(s)], k * 4);
     dat.set([coatLength(v.x, v.y, v.z, n.y, n.z) * (0.7 + 0.6 * R()), R()], k * 2);
   }

@@ -18,11 +18,12 @@ const KIND = {
 const STEP = 1 / 240, G = 9.81, REACH = 0.055, GRIP = 45, COHESION = 40;
 const BULK = 90; // how firmly crossing locks keep each other apart (1/s2)
 const FOLLICLE = 40; // a root holds its angle this much harder than the hair bends
+const EDDY = 0.45; // how much the wind swirls behind him, as a share of its speed
 const SHELTER = 0.6; // the air next to his neck and rump is half dragged along with him
 export const SKIN_WIDTH = 256;
 const v = new THREE.Vector3(), w = new THREE.Vector3(), pq = new THREE.Quaternion();
 const r0 = new THREE.Vector3(), r1 = new THREE.Vector3();
-const m = new THREE.Matrix4(), blend = new THREE.Matrix4(), home = new THREE.Matrix4(), air = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion();
+const m = new THREE.Matrix4(), blend = new THREE.Matrix4(), home = new THREE.Matrix4(), air = new THREE.Vector3(), gustAt = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion();
 
 export class HairSim {
   constructor(root, skin) {
@@ -284,6 +285,7 @@ export class HairSim {
     });
     // whole steps that end exactly on this frame, with roots and skin moving evenly between frames
     const steps = Math.max(2, Math.round(span / STEP)), h = span / steps;
+    this.time = (this.time ?? 0) + span;
     air.copy(this.carry).multiplyScalar(SHELTER - 1).add(this.wind);
     for (let s = 1; s <= steps; s++) {
       for (const c of this.chains) this.fall(c, h, s / steps, span, s % 2 === 1);
@@ -317,11 +319,19 @@ export class HairSim {
       const u = c.v[i], p = c.p[i];
       c.x[i].copy(p);
       u.y -= G * h;
-      v.subVectors(u, air);
+      // air does not arrive evenly: eddies ride down the tail with the wind, so its parts are pushed at different times
+      gustAt.copy(air);
+      if (c.kind === 'tail') {
+        const speed = air.length(), swirl = EDDY * speed * Math.min(1, i / 4), t = this.time * (1.1 + 0.55 * speed), a = i * 0.8 + c.bind[0].x * 9 + c.bind.at(-1).x * 14 + c.bind.at(-1).z * 11;
+        gustAt.x += swirl * (Math.sin(t * 1.7 - a) + 0.6 * Math.sin(t * 2.9 - a * 1.6 + 1.3)) * 0.7;
+        gustAt.z += swirl * Math.sin(t * 1.3 - a * 1.2 + 2.1) * 0.6;
+        gustAt.y += swirl * Math.sin(t * 2.1 - a * 0.9 + 4.0) * 0.4;
+      }
+      v.subVectors(u, gustAt);
       r1.subVectors(c.p[Math.min(i + 1, n)], c.p[i - 1]).normalize();
       const along = v.dot(r1), drag = (G / k.fall ** 2) * v.length() * h; // air slips along a hair and pushes across it
       v.addScaledVector(r1, -along).multiplyScalar(1 / (1 + drag)).addScaledVector(r1, along / (1 + 0.25 * drag));
-      u.addVectors(v, air);
+      u.addVectors(v, gustAt);
       p.addScaledVector(u, h);
       if (look) this.surface(p, c.touch[i], s, span);
     }

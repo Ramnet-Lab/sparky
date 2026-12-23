@@ -80,6 +80,12 @@ export async function loadSparky({ shells = 0, strands = 1, coatHairs = 0, winte
     }
     g.setAttribute('tangent', new THREE.BufferAttribute(tan, 4));
   });
+  // helper bones inside the big joints turn half as far as the joint does, so skin bends round there and never folds
+  const mids = Object.values(bones).filter((b) => b.name.startsWith('DEF-mid_')).map((bone) => {
+    const [, n, side] = bone.name.match(/mid_(\w+?)([LR])$/), whole = bones[`DEF-${{ arm: 'upper_arm', elbow: 'forearm', knee: 'forefoot', hip: 'thigh', stifle: 'lower_leg', hock: 'hind_foot' }[n]}${side}`];
+    return { bone, whole, rest: whole.quaternion.clone() };
+  });
+  const settle = () => { for (const { bone, whole, rest } of mids) { bone.quaternion.slerpQuaternions(rest, whole.quaternion, 0.5); bone.position.copy(whole.position); } };
   const fur = [];
   for (let i = 1; i <= shells; i++) {
     const c = meshes.coat;
@@ -109,5 +115,5 @@ export async function loadSparky({ shells = 0, strands = 1, coatHairs = 0, winte
     meshes.strands = add(spare, makeStrands(sim), meshes.hair);
   }
   if (coatHairs) meshes.coatHairs = add(coatHairGeometry(meshes.coat.geometry, coatHairs), makeCoatHairs(maps), meshes.coat);
-  return { sim, root: gltf.scene, meshes, bones, clips, fur, maps };
+  return { sim, root: gltf.scene, meshes, bones, clips, fur, maps, settle };
 }

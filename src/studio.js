@@ -103,7 +103,7 @@ function step(dt) {
 const live = q.has('live');
 window.sparky = { horse, camera, stride, step, THREE, setGait: (g) => { gait = g; }, speed: () => stride.speed };
 if (!live) { // ride until he is steady, then stop at the requested moment of the stride
-  const goal = (((+(q.get('t') ?? 0) - (gaits[gait]?.strike.LF ?? 0)) % 1) + 1) % 1, off = () => Math.abs(((stride.phase - goal + 1.5) % 1) - 0.5);
+  const goal = +(q.get('t') ?? 0) % 1, off = () => Math.abs(((stride.phase - goal + 1.5) % 1) - 0.5);
   if (gait !== 'stand') for (let i = 0; i < 960; i++) stride.update(1 / 120, gaits[gait].speed);
   horse.sim.reset = true;
   for (let i = 0; i < 240; i++) step(1 / 120);

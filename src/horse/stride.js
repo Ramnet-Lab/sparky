@@ -26,6 +26,7 @@ const SAMPLES = 96;
 const ROLL = 3; // how readily a planted hoof rolls over its toe, next to bending the leg
 const LANDS = 0.008; // the rounded-off strides end this far above the ground
 const PULL = 22, STRENGTH = 120; // how fast a carried-on movement dies away, and the hardest a joint can be sped up (rad/s2), for a stride of one second
+const SNAP = 1200, EASE = 34, SLING = 0.06; // hardest any joint is seen to speed up (rad/s2), how fast it catches up (1/s), and how far shoulder or hip can give (m)
 const depth = (o) => (o.parent ? 1 + depth(o.parent) : 0);
 /** One bone's turning over a stride, evenly sampled and rounded off so no joint changes speed at once. */
 function curve(clip, name) {
@@ -45,18 +46,21 @@ function curve(clip, name) {
 /** Turn as a vector (axis times angle) and back. */
 const log = (q, out) => { const n = Math.hypot(q.x, q.y, q.z), k = n < 1e-9 ? 2 : (2 * Math.atan2(n, Math.abs(q.w))) / n; return out.set(q.x, q.y, q.z).multiplyScalar(q.w < 0 ? -k : k); };
 const exp = (v, out) => { const n = v.length(), k = n < 1e-9 ? 0.5 : Math.sin(n / 2) / n; return out.set(v.x * k, v.y * k, v.z * k, Math.cos(n / 2)); };
-const RAD = Math.PI / 180;
+const RAD = Math.PI / 180, TURN = Math.PI * 2;
 const { clamp, lerp } = THREE.MathUtils;
 const wrap = (x) => x - Math.floor(x);
 const near = (x) => x - Math.round(x);
 const smooth = (x) => x * x * (3 - 2 * x);
-const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0);
-const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0), LEAN = 0.62; // share of a turn's sideways push he leans into
+const NECK = [['spine006', 0, 0.36], ['neck001', 0.16, 0.4], ['neck002', 0.18, 0.2], ['neck003', 0.2, 0], ['neck004', 0.2, -0.16], ['head', 0.26, -0.35]]; // how turning the head, and lowering it, is shared along the neck
+const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), FORE = new THREE.Vector3(0, 0, 1);
+const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3(), spot = new THREE.Vector3(), turned = new THREE.Quaternion();
 const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
 const J = [0, 1, 2, 3, 4].map(() => new THREE.Vector3());
 
 export class Stride {
   constructor(horse, data, ground = () => 0) {
+    this.settle = horse.settle;
     const { limits, body, ...gaits } = data;
     this.root = horse.root;
     this.ground = ground;
@@ -74,6 +78,17 @@ export class Stride {
     this.lift = { y: 0, v: 0 }; // height of his center of mass, moved only by forces
     this.rock = { a: 0, v: 0 }; // nose up or down, moved only by forces
     this.ref = { y: 0, a: 0 };
+    this.yaw = 0; // the way he faces, and how fast he turns (left is positive)
+    this.turning = 0;
+    this.tilt = 0; // the slope he stands on, nose up positive
+    this.bank = 0;
+    this.gaze = { yaw: 0, v: 0 }; // his head turned from straight ahead
+    this.bow = { a: 0, v: 0 }; // his head let down to the grass, 0 to 1
+    this.glance = 0; // where the rider or his own interest asks him to look
+    this.graze = 0;
+    this.onHoof = null; // called with each hoof that lands
+    this.neck = NECK.map(([n, turn, dip]) => ({ bone: horse.bones[`DEF-${n}`], turn, dip, own: new THREE.Quaternion() }));
+    for (const n of this.neck) n.own.copy(n.bone.quaternion);
     this.airborne = false;
     this.setoff = null; // the moment before the first step
     this.mixer = new THREE.AnimationMixer(horse.root);
@@ -106,8 +121,8 @@ export class Stride {
       const inHoof = sk.boneInverses[sk.bones.indexOf(chain[4])];
       return {
         name, k, chain, parts, range, curve: Object.fromEntries(GAIT.map(([n]) => [n, parts.map((b) => curve(horse.clips[n], b.name))])),
-        shown: parts.map(() => new THREE.Quaternion()), aim: parts.map(() => new THREE.Quaternion()), spin: parts.map(() => new THREE.Vector3()), going: parts.map(() => new THREE.Vector3()), off: parts.map(() => new THREE.Vector3()), drift: parts.map(() => new THREE.Vector3()), switched: false, ready: false, local, home: tip.z, length: tip.z - z0, back: new THREE.Vector3(tip.x, 0, z0).applyMatrix4(inHoof), toe: tip.clone().applyMatrix4(inHoof),
-        down: true, fresh: true, s: 0.5, t: 0, start: 0, up: 0, waits: false, tip: 0, gap: new THREE.Vector3(), wait: 0, load: 0, want: 0, missed: 0,
+        shown: parts.map(() => new THREE.Quaternion()), aim: parts.map(() => new THREE.Quaternion()), spin: parts.map(() => new THREE.Vector3()), going: parts.map(() => new THREE.Vector3()), off: parts.map(() => new THREE.Vector3()), drift: parts.map(() => new THREE.Vector3()), rate: parts.map(() => new THREE.Vector3()), lag: parts.map(() => new THREE.Vector3()), top: chain[0].position.clone(), gives: 0, switched: false, ready: false, local, home: tip.z, length: tip.z - z0, back: new THREE.Vector3(tip.x, 0, z0).applyMatrix4(inHoof), toe: tip.clone().applyMatrix4(inHoof),
+        down: true, fresh: true, s: 0.5, t: 0, start: 0, up: 0, waits: false, tip: 0, gap: new THREE.Vector3(), wait: 0, load: 0, want: 0, missed: 0, yaw: 0, from: 0, was: 0,
         at: new THREE.Vector3(tip.x, 0, tip.z),
       };
     });
@@ -128,10 +143,23 @@ export class Stride {
   /** Distance of a planted hoof ahead of his middle. */
   ahead(leg) { return (leg.at.x - this.place.x) * Z.x + (leg.at.z - this.place.z) * Z.z; }
 
-  update(dt, wanted) {
+  /** The scene has slid under him by this much. */
+  shift(dx, dz) {
+    this.place.x += dx; this.place.z += dz;
+    for (const leg of this.legs) { leg.at.x += dx; leg.at.z += dz; }
+  }
+
+  /** Puts him square on a new spot, standing. */
+  put(x, z, yaw) {
+    this.place.set(x, this.ground(x, z), z);
+    this.yaw = yaw; this.turning = this.speed = 0;
+    for (const leg of this.legs) { leg.fresh = leg.down = true; leg.ready = false; leg.yaw = leg.from = leg.was = yaw; }
+  }
+
+  /** `wanted`: speed in m/s. `course`: the heading he is asked for (radians), or nothing to hold straight on. */
+  update(dt, wanted, course = null) {
     if (!(dt > 0)) return;
-    X.set(1, 0, 0).applyQuaternion(this.facing);
-    Z.set(0, 0, 1).applyQuaternion(this.facing);
+    this.steer(dt, course);
     const parts = Math.max(1, Math.ceil(dt * 110));
     for (let i = 0; i < parts; i++) {
       this.choose(dt / parts, wanted);
@@ -141,6 +169,41 @@ export class Stride {
     this.pose(dt);
   }
 
+  /** Turns him. Feet on the ground do the turning, so he cannot turn faster than they can push him sideways, nor at all in the air. */
+  steer(dt, course) {
+    const off = course === null ? 0 : Math.atan2(Math.sin(course - this.yaw), Math.cos(course - this.yaw)), v = this.speed;
+    const most = Math.min(0.35 + 0.7 * v, 1.7, 5.2 / Math.max(v, 0.5)); // rad/s
+    const grip = this.airborne ? 0 : 1, wish = course === null ? 0 : clamp(off * 2.4, -most, most);
+    this.turning += clamp((wish - this.turning) * 6, -5, 5) * grip * dt;
+    this.yaw += this.turning * dt;
+    this.facing.setFromAxisAngle(UP, this.yaw);
+    X.set(1, 0, 0).applyQuaternion(this.facing);
+    Z.set(0, 0, 1).applyQuaternion(this.facing);
+    // the land under his fore and hind feet carries him; he leans into a turn as any runner must
+    const { x, z } = this.place, f = this.ground(x + Z.x * 0.55, z + Z.z * 0.55), h = this.ground(x - Z.x * 0.55, z - Z.z * 0.55);
+    this.place.y = (f + h) / 2;
+    this.tilt = Math.atan2(f - h, 1.1);
+    this.bank += (-Math.atan(this.turning * v / GRAVITY) * LEAN - this.bank) * (1 - Math.exp(-6 * dt));
+    // the head goes first: he looks where he is about to be
+    const look = clamp(off * 0.75 + this.turning * 0.4 + this.glance, -1.05, 1.05);
+    const spring = (o, key, to, k) => { o.v += ((to - o[key]) * k * k - 2 * k * o.v) * dt; o[key] += o.v * dt; };
+    spring(this.gaze, 'yaw', look, 7);
+    spring(this.bow, 'a', v < 0.4 ? this.graze : 0, 3.2);
+  }
+
+  /** Turns neck and head on top of whatever the gait does with them. */
+  bearing() {
+    for (const n of this.neck) {
+      const { bone } = n;
+      n.own.copy(bone.quaternion);
+      bone.parent.getWorldQuaternion(pq);
+      a.copy(UP).applyQuaternion(this.root.quaternion);
+      q.setFromAxisAngle(a, this.gaze.yaw * n.turn);
+      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05);
+      bone.quaternion.premultiply(q.multiply(keep).multiply(pq).premultiply(pq.invert()));
+    }
+  }
+
   /** Picks the gait for his speed. The change itself is spread over about one stride. */
   choose(dt, wanted) {
     const i = GAIT.findIndex(([n]) => n === this.gait), [, lo, hi] = GAIT[i];
@@ -148,7 +211,7 @@ export class Stride {
       this.gait = 'walk';
       if (this.blend.stand > 0.9) { // from a halt he leans, then a forefoot leads, the opposite hind follows, then the other two
         const lead = this.legs.filter((l) => !l.k).sort((l, m) => this.ahead(l) - this.ahead(m))[0], g = this.gaits.walk;
-        this.phase = wrap(g.strike[lead.name] - g.strike.LF + g.duty[0] - 0.02);
+        this.phase = wrap(g.strike[lead.name] + g.duty[0] - 0.02);
         this.setoff = { lead, lean: 0 };
         for (const l of this.legs) l.waits = l !== lead; // the others stand until their own turn comes round
       }
@@ -176,7 +239,7 @@ export class Stride {
       leg.duty = Math.min(0.68, this.mean((g) => g.duty[leg.k]) * linger);
       leg.sweep = full * leg.duty; // how far the body passes over this hoof in a full step
       leg.front = this.mean((g) => g.front[leg.k]);
-      leg.due = wrap(this.phase - go.strike[leg.name] + go.strike.LF); // where the rhythm wants this leg
+      leg.due = wrap(this.phase - go.strike[leg.name]); // where the rhythm wants this leg
       leg.air = this.speed < 0.3 ? STEP_TIME : Math.min(0.6, ((1 - leg.duty) * this.stride) / this.speed);
       if (leg.due < leg.duty) leg.waits = false;
       if (leg.down) leg.s = this.passed(leg);
@@ -200,7 +263,8 @@ export class Stride {
       const safe = others.some((l) => left(l) > 0.03) || fall > next * 0.6; // someone else has him, or he is springing to the next hoof
       const called = !leg.waits && leg.due > leg.duty + 0.05 && leg.due < 0.92 && leg.s > 0.45 && Math.abs(this.rock.a - this.ref.a) < 0.09 && others.length >= (leg.duty > 0.5 ? 3 : 2);
       // walking, he keeps one fore and one hind hoof down
-      const square = still && this.speed < 0.25 && Math.abs(ahead - leg.home) > 0.05 && others.length === 3;
+      const twisted = Math.abs(near((leg.yaw - this.yaw) / TURN) * TURN) > 0.16 + 0.05 * leg.k; // turning on the spot, he picks his feet up one by one
+      const square = still && this.speed < 0.25 && (Math.abs(ahead - leg.home) > 0.05 || twisted) && others.length === 3;
       if (square || (!still && ((leg.s >= (this.gait === 'walk' && this.legs.some((l) => l.k === leg.k && !l.down) ? 1.25 : 1) && safe) || called)) || (still && leg.s > 1.2 && safe)) this.raise(leg);
     }
     // whoever carries him now, someone must be down before that ends
@@ -224,6 +288,7 @@ export class Stride {
   raise(leg) {
     leg.down = false;
     leg.switched = true;
+    leg.from = leg.yaw;
     leg.wait = leg.load = leg.up = 0;
     leg.t = leg.start = (clamp(leg.s - 1, 0, 0.15) * leg.duty) / (1 - leg.duty); // a leg held past its time is already on its way
   }
@@ -234,7 +299,7 @@ export class Stride {
     let y = 0, vy = 0, ay = 0, n = 0, vn = 0, an = 0; // the balanced stride he aims for
     for (const [name, k] of Object.entries(this.blend)) {
       if (name === 'stand') continue;
-      const g = this.gaits[name], p = this.phase + g.strike.LF;
+      const g = this.gaits[name], p = this.phase;
       const y0 = this.sample(g.rise, p - h), y1 = this.sample(g.rise, p), y2 = this.sample(g.rise, p + h);
       const a0 = this.sample(g.rock, p - h), a1 = this.sample(g.rock, p), a2 = this.sample(g.rock, p + h);
       y += k * y1; vy += (k * (y2 - y0) * rate) / (2 * h); ay += (k * (y2 - 2 * y1 + y0) * rate * rate) / (h * h);
@@ -288,16 +353,23 @@ export class Stride {
     for (const [n, k] of Object.entries(this.blend)) {
       const act = this.actions[n];
       act.setEffectiveWeight(k);
-      act.time = n === 'stand' ? 0 : wrap(this.phase + this.gaits[n].strike.LF) * act.getClip().duration;
+      act.time = n === 'stand' ? 0 : wrap(this.phase) * act.getClip().duration;
     }
+    for (const n of this.neck) n.bone.quaternion.copy(n.own);
+    for (const leg of this.legs) leg.chain[0].position.copy(leg.top);
     this.mixer.update(0);
     // the poses already hold the balanced stride, so only the difference is added, about his center of mass
-    this.root.quaternion.copy(this.facing).multiply(q.setFromAxisAngle(SIDE, -(this.rock.a - this.ref.a)));
+    // the whole of him lies along the slope, and leans about the ground beneath him
+    keep.copy(this.facing).multiply(q.setFromAxisAngle(FORE, this.bank)).multiply(q.setFromAxisAngle(SIDE, -this.tilt));
+    this.root.quaternion.copy(keep).multiply(q.setFromAxisAngle(SIDE, -(this.rock.a - this.ref.a)));
     b.copy(this.com).applyQuaternion(this.root.quaternion);
-    this.root.position.copy(this.com).applyQuaternion(this.facing).sub(b).add(this.place);
+    this.root.position.copy(this.com).applyQuaternion(keep).sub(b).add(this.place);
     this.root.position.y += this.lift.y - this.ref.y;
     this.root.updateMatrixWorld(true);
+    this.bearing();
+    this.neck[0].bone.updateMatrixWorld(true);
     for (const leg of this.legs) { if (leg.down) leg.s = this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
+    this.settle();
   }
 
   /** Puts a leg where the stride wants it, `s` along the ground or `t` through the air, already fitted to the real ground. */
@@ -310,6 +382,8 @@ export class Stride {
     if (leg.down) { this.stand(leg); return; }
     const still = this.blend.stand ?? 0, short = leg.sweep * leg.front * (1 - this.scale) * (1 - still), off = this.rock.a - this.ref.a; // a slower step also lands less far ahead
     this.balanced(leg, goal);
+    const half = (leg.duty * this.stride) / Math.max(this.speed, 0.3) / 2, comes = clamp(this.turning * half, -0.35, 0.35); // where that hip or shoulder will be, midway through the step
+    goal.addScaledVector(X, comes * (leg.home + this.speed * half * 0.5) * smooth(Math.min(1, t)));
     goal.addScaledVector(Z, -short * smooth(Math.min(1, t))).addScaledVector(leg.gap, 1 - smooth(Math.min(1, t / 0.75)));
     const air = Math.sin(Math.PI * Math.min(1, t)), least = (this.falling && t > 0.4 ? 0 : 0.03) * (1 + still) * air, floor = this.ground(goal.x, goal.z);
     const high = goal.y - this.place.y - ends * smooth(clamp((t - 0.6) / 0.4, 0, 1)) - Math.min(0.7, leg.wait * 1.2);
@@ -317,7 +391,7 @@ export class Stride {
     if (t >= 1) goal.y = floor + Math.max(high * Math.max(0, 1 - (t - 1) / 0.1), -0.002);
     this.toe(leg, b);
     const slope = Math.atan2(this.ground(b.x + Z.x * 0.1, b.z + Z.z * 0.1) - this.ground(b.x, b.z), 0.1);
-    this.spin(leg.chain[4], X, off - slope * smooth(clamp((t - 0.4) / 0.5, 0, 1)));
+    this.spin(leg.chain[4], X, off + this.tilt - slope);
     this.reach(leg, d.subVectors(goal, this.toe(leg, at)));
   }
 
@@ -333,7 +407,8 @@ export class Stride {
         let x = 0;
         if (n !== 'stand') {
           const G = this.gaits[n], own = G.duty[leg.k], along = clamp(G.front[leg.k] + ((s - leg.front) * this.scale * leg.sweep) / (G.speed * G.T * own), 0, 1.15); // same distance from hoof to body
-          x = wrap(G.strike[leg.name] + (leg.down ? along * own : own + t * (1 - own)));
+          const hangs = !leg.down && t > 1 && /toe|hoof/.test(bone.name); // a foot still in the air carries nothing, however late it is
+          x = wrap(G.strike[leg.name] + (leg.down ? along * own : own + (hangs ? 1 : t) * (1 - own)));
         }
         const f = x * list.length, a0 = list[Math.floor(f) % list.length], b0 = list[(Math.floor(f) + 1) % list.length];
         q.slerpQuaternions(a0, b0, f - Math.floor(f));
@@ -343,6 +418,11 @@ export class Stride {
       out.normalize();
     });
     leg.parts[0].updateMatrixWorld(true);
+    // a planted hoof stays pointing where it was put while he turns over it; in the air it swings round to lead the turn
+    const lead = clamp((this.turning * leg.duty * this.stride) / Math.max(this.speed, 0.3) / 2, -0.3, 0.3);
+    const twist = clamp(leg.down ? near((leg.yaw - this.yaw) / TURN) * TURN : lerp(near((leg.from - this.yaw) / TURN) * TURN, lead, smooth(clamp(t, 0, 1))), -0.6, 0.6);
+    leg.was = this.yaw + twist;
+    if (Math.abs(twist) > 1e-5) this.spin(leg.chain[0], UP, twist);
   }
 
   /**
@@ -382,7 +462,45 @@ export class Stride {
       if (!leg.ready) leg.spin[i].set(0, 0, 0);
       leg.shown[i].copy(bone.quaternion);
     });
+    this.give(leg, dt);
     leg.ready = true;
+  }
+
+  /**
+   * Flesh between the bones and the eye. A hoof meeting the ground, or a leg run out straight, can ask a joint for a turn no
+   * muscle could make in that instant. The joint then takes its time, and the body's sling gives by the few millimeters that
+   * are missing, as his shoulder blades do on his ribs, so the hoof still stands exactly where it stood.
+   */
+  give(leg, dt) {
+    const P = leg.parts, hoof = leg.chain[4], most = SNAP * dt, fade = Math.exp(-EASE * dt);
+    this.toe(leg, spot);
+    hoof.getWorldQuaternion(turned);
+    const worst = leg.ready ? Math.max(...P.map((_, i) => leg.spin[i].distanceTo(leg.rate[i]))) : 0, share = worst > most ? most / worst : 1; // all joints of a leg wait together, so the hoof hardly strays
+    P.forEach((bone, i) => {
+      const rate = leg.rate[i], lag = leg.lag[i];
+      if (!leg.ready) { rate.set(0, 0, 0); lag.set(0, 0, 0); return; }
+      rate.lerp(leg.spin[i], share);
+      lag.addScaledVector(a.subVectors(leg.spin[i], rate), -dt).multiplyScalar(fade).clampLength(0, 0.35);
+      if (bone !== hoof || !leg.down) bone.quaternion.multiply(exp(lag, q)).normalize();
+    });
+    P[0].updateMatrixWorld(true);
+    if (leg.down) {
+      hoof.parent.getWorldQuaternion(pq);
+      hoof.quaternion.copy(pq.invert().multiply(turned));
+      hoof.updateMatrixWorld(true);
+    }
+    this.toe(leg, b);
+    if (!leg.down) spot.copy(b).setY(b.y + Math.max(0, this.ground(b.x, b.z) - Math.min(b.y, this.heel(leg, e).y)));
+    d.subVectors(spot, b);
+    const far = d.length();
+    leg.gives = far;
+    if (far > SLING) { this.reach(leg, d.multiplyScalar(1 - SLING / far)); d.subVectors(spot, this.toe(leg, b)); }
+    if (d.lengthSq() > 1e-10) {
+      const top = leg.chain[0];
+      e.setFromMatrixPosition(top.matrixWorld).add(d);
+      top.position.copy(top.parent.worldToLocal(e));
+      top.updateMatrixWorld(true);
+    }
   }
 
   toe(leg, out) { return out.copy(leg.toe).applyMatrix4(leg.chain[4].matrixWorld); }
@@ -412,16 +530,21 @@ export class Stride {
     for (let k = 0; k < 3; k++) {
       const deep = this.ground(b.x, b.z) - Math.min(b.y, this.heel(leg, e).y);
       if (deep < 0.0005) break;
-      this.reach(leg, d.set(0, deep, 0));
+      if (leg.t < 0.5) { // just off the ground he folds the knee or hock to clear it; shoulder and hip keep their swing
+        const back = Math.max(0.06, Math.abs(b.sub(e.setFromMatrixPosition(leg.chain[2].matrixWorld)).dot(Z)));
+        this.spin(leg.chain[2], X, (leg.k ? -1 : 1) * Math.min(0.12, deep / back));
+      } else this.reach(leg, d.set(0, deep, 0));
       this.toe(leg, b);
     }
     const floor = this.ground(b.x, b.z), high = Math.min(b.y, this.heel(leg, e).y) - floor;
-    const caught = this.falling && leg.t > 0.3 && high < 0.02; // falling, any hoof that meets the ground holds
+    const caught = this.falling && leg.t > 0.3 && high < 0.02 && Math.abs(this.bend(leg, 2)) < 0.7; // falling, any leg straight enough to hold him does
     if (leg.up > 0.07 && (caught || (high < 0.004 && (leg.t >= 1 || leg.t > 0.8 || (this.falling && leg.t > 0.4))))) {
       leg.at.set(b.x, floor, b.z);
       leg.tip = Math.max(0, b.y - floor); // heel first: the toe follows it down
       leg.down = leg.switched = true;
+      leg.yaw = leg.was;
       leg.s = this.passed(leg);
+      this.onHoof?.(leg);
     }
   }
 

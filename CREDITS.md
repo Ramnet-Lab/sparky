@@ -3,6 +3,22 @@
 - **Horse mesh:** [Horse](https://blendswap.com/blend/17172) by Tarnyloo, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed here: proportions, legs, feet, chest, skin weights, coat and hair are all reworked.
 - **Rigged file it came in:** [Horse Rigged All Gaits](https://blendswap.com/blend/28627) by fdoss001 (skeleton and skin weights), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 - **Rendering:** [three.js](https://github.com/mrdoob/three.js), MIT.
+- **Lettering:** [Hepta Slab](https://github.com/mjlagattuta/Hepta-Slab), SIL Open Font License 1.1.
+
+Ground, wood and leaf textures, all [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):
+
+- Poly Haven: [Rough Wood](https://polyhaven.com/a/rough_wood) by Rob Tuytel, [Rusty Metal Sheet](https://polyhaven.com/a/rusty_metal_sheet) by Amal Kumar, [Dirt Floor](https://polyhaven.com/a/dirt_floor) by eye-candy.xyz, [Withered Grass](https://polyhaven.com/a/withered_grass) by Charlotte Baglioni, [Gravelly Sand](https://polyhaven.com/a/gravelly_sand) by Dario Barresi, [Rock Face 03](https://polyhaven.com/a/rock_face_03) by Dario Barresi and Rico Cilliers.
+- ambientCG: [ThatchedRoof001A](https://ambientcg.com/view?id=ThatchedRoof001A), [LeafSet001](https://ambientcg.com/view?id=LeafSet001), [LeafSet019](https://ambientcg.com/view?id=LeafSet019), [LeafSet022](https://ambientcg.com/view?id=LeafSet022), [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [Bark001](https://ambientcg.com/view?id=Bark001).
+
+Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the game. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [Horse Nicker 2](https://freesound.org/s/322449/) by GoodListener
+- [Sliding Barn Door](https://freesound.org/s/575802/) by Iceofdoom
+- [Wind through the Trees](https://freesound.org/s/874603/) by FairhavenCollection
+- [Western Meadowlark](https://freesound.org/s/52089/) by aguasonic
+- [Northern Bobwhite quail](https://freesound.org/s/871301/) by Jon5515
+
+The CC0 recordings are listed in [credits.txt](public/sounds/credits.txt).
 
 Joint ranges, stride timing and ground forces follow published measurements of horses:
 

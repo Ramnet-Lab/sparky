@@ -15,6 +15,7 @@ import body
 import coat
 import forces
 import gaits
+import skin as flesh
 import sparky_shape as S
 
 TEX = int(sys.argv[sys.argv.index("--tex") + 1]) if "--tex" in sys.argv else 2048
@@ -227,7 +228,7 @@ def tail_path(u, ang, length, spread, n):
     q = drape(p0 + out * 0.012, ax * 0.9 + out * (0.30 + spread), length, n, 0.014, 6.0, tree=rump)
     # one body of hair: it leaves the dock together, fills out over the buttocks and narrows to the end
     fall = np.linalg.norm(q - p0, axis=1) + u * 0.30
-    room = np.interp(fall, [0, 0.10, 0.35, 0.80, 1.40], [0.030, 0.050, 0.088, 0.092, 0.060])
+    room = np.interp(fall, [0, 0.10, 0.35, 0.70, 1.00, 1.30], [0.030, 0.052, 0.098, 0.104, 0.066, 0.030])
     q[:, 0] = room * np.tanh(q[:, 0] / room)
     for i in range(1, n):
         loc, nr, _, _ = rump.find_nearest(Vector(q[i]))
@@ -245,7 +246,7 @@ def add_guide(name, path, parent):
     return ids
 
 
-def add_card(path, width, normal_out, shade, guides, tile):
+def add_card(path, width, normal_out, shade, guides, tile, reach=1.0, thin=0.55):
     n = len(path)
     tan = np.gradient(path, axis=0)
     tan /= np.linalg.norm(tan, axis=1, keepdims=True) + 1e-9
@@ -257,7 +258,7 @@ def add_card(path, width, normal_out, shade, guides, tile):
         side = np.cross(tan[k], o)
         side /= np.linalg.norm(side) + 1e-9
         side = side * np.cos(tw * t) + np.cross(side, tan[k]) * np.sin(tw * t)
-        w = width * (0.75 + 0.6 * np.sin(np.pi * min(t * 1.25, 1) * 0.8)) * (1 - 0.55 * t ** 2.2)
+        w = width * (0.75 + 0.6 * np.sin(np.pi * min(t * 1.25, 1) * 0.8)) * (1 - thin * t ** 2.2)
         axis = np.interp(path[k][2], [0.2, 0.9], [0.62, 0.62])
         if path[k][1] > 0.2:
             out = np.array([path[k][0] * 2.2, path[k][1] - axis, 0.10])
@@ -273,7 +274,7 @@ def add_card(path, width, normal_out, shade, guides, tile):
             hcol.append((shade, t, tile / 4, 1))
             ww = {}
             for ids, g in guides:
-                q = t * (len(ids) - 1)
+                q = min(t * reach, 1) * (len(ids) - 1)  # a short lock only follows the part of the strand beside it
                 i = min(int(q), len(ids) - 2)
                 ww[ids[i]] = ww.get(ids[i], 0) + g * (1 - q + i)
                 ww[ids[i + 1]] = ww.get(ids[i + 1], 0) + g * (q - i)
@@ -322,18 +323,28 @@ for layer, cnt, gap in ((0, 130, 0.003), (1, 150, 0.007), (2, 150, 0.012), (3, 9
         i, f = pair(NM, u)
         add_card(p, rng.uniform(0.022, 0.040), lambda q: np.array([1, 0, 0.35]), np.clip(0.62 + 0.22 * lock + rng.normal(0, 0.14), 0.1, 1),
                  [(gm[i], 1 - f), (gm[i + 1], f)], int(rng.integers(4)))
-for k in range(520):
+# the tail draws its own numbers, so changing it leaves the forelock and the strand picture as they were approved
+own, rng = rng, np.random.default_rng(620)
+own.bit_generator.state = {"bit_generator": "PCG64", "state": {"state": 84845212299452094940502101347662786153, "inc": 174817149422081325756427561972435260893}, "has_uint32": 0, "uinteger": 3750098063}
+for k in range(600):
     u, ang = rng.beta(1.0, 1.3) * 0.97, rng.uniform(0, 2 * np.pi)
     if u < 0.2:
         ang = rng.normal(0, 0.75)
-    p = wave(tail_path(u, ang, (1.40 - 0.24 * u) * (rng.uniform(0.84, 1.03) if rng.random() < 0.7 else rng.uniform(0.55, 0.84)), rng.uniform(-0.14, 0.04), 17), k, 0.010)
-    p[:, 2] = np.maximum(p[:, 2], 0.09)
+    long = 0.40 + 0.62 * rng.beta(2.0, 1.25)  # hairs of every age: most are long, few reach the very end
+    L = (1.26 - 0.22 * u) * long
+    p = tail_path(u, ang, L, rng.uniform(-0.14, 0.04), 17)
+    t, clump = np.linspace(0, 1, 17) * long, int(((ang + 0.5) % (2 * np.pi)) / (2 * np.pi) * 13)
+    for ax, a1, a2 in ((0, 0.020, 0.009), (1, 0.026, 0.010)):  # locks wave together, single hairs stray a little
+        p[:, ax] += t ** 1.3 * (a1 * np.sin(t * 7.0 + clump * 2.4 + ax) + a2 * np.sin(t * 11 + k * 1.7 + ax * 2))
+    p[:, 2] = np.maximum(p[:, 2], 0.07)
     q = (ang % (2 * np.pi)) / (2 * np.pi) * NT
     i = int(q) % NT
     top = abs(((ang + np.pi) % (2 * np.pi)) - np.pi) < 1.4
-    add_card(p, rng.uniform(0.024, 0.048), lambda q_, a=ang: np.array([np.sin(a), np.cos(a) + 0.3, 0.1]),
-             rng.uniform(0.5, 1.0) if top else rng.uniform(0.3, 0.8),
-             [(gt[i], 1 - (q - int(q))), (gt[(i + 1) % NT], q - int(q))], int(rng.integers(4)))
+    lock = 0.16 * np.sin(clump * 1.9)
+    add_card(p, rng.uniform(0.018, 0.040), lambda q_, a=ang: np.array([np.sin(a), np.cos(a) + 0.3, 0.1]),
+             np.clip((rng.uniform(0.5, 1.0) if top else rng.uniform(0.3, 0.8)) + lock, 0.1, 1),
+             [(gt[i], 1 - (q - int(q))), (gt[(i + 1) % NT], q - int(q))], int(rng.integers(4)), min(L / 1.18, 1), 0.80)
+rng = own
 for k in range(78):
     left = rng.random() < 0.58
     thin = k >= 46  # a few short wisps over the star
@@ -420,6 +431,11 @@ for b in S.order(meta):
     e.head, e.tail = (0, 0, 0), (0, max(np.linalg.norm(z["tails"][i] - z["rest"][i, :3, 3]) * scale, 0.02), 0)
     e.matrix = Matrix(m.tolist())
     e.parent = arm.edit_bones[parents[b]] if parents[b] else None
+for name, above, below in flesh.helpers():
+    e, like = arm.edit_bones.new(name), arm.edit_bones[below]
+    e.head, e.tail = like.head, like.tail
+    e.matrix = like.matrix.copy()
+    e.parent = arm.edit_bones[above]
 for name, a, c, par in guide_bones:
     e = arm.edit_bones.new(name)
     e.head, e.tail = Vector(a), Vector(c)
@@ -451,8 +467,11 @@ def mesh(name, verts, fcs, uvs, mats, fmat, weights):
     return ob
 
 
+horse, _ = body.rig(B)
+SW, _ = flesh.fit(B, horse)
+all_bones = list(bones) + [h[0] for h in flesh.helpers()]
 skin_ob = mesh("body", co, faces, np.concatenate(uvs), [NAMES.get(m, "coat") for m in meta["mats"]][:6], fmat,
-            [{bones[j]: W[i, j] for j in np.nonzero(W[i])[0]} for i in range(nv)])
+            [{all_bones[j]: SW[i, j] for j in np.nonzero(SW[i])[0]} for i in range(nv)])
 at = skin_ob.data.attributes.new("_FLOW", "FLOAT_VECTOR", "POINT")
 yup = np.stack([flow[:, 0], flow[:, 2], -flow[:, 1]], 1)
 at.data.foreach_set("vector", yup.astype(np.float32).ravel())
@@ -465,7 +484,6 @@ ha.data.foreach_set("vector", np.asarray([c[:3] for c in hcol], np.float32).rave
 # --- clips
 rig.animation_data_create()
 order = S.order(meta)
-horse, _ = body.rig(B)
 info = {}
 
 

@@ -12,16 +12,17 @@ import forces
 
 N = 48  # frames per stride
 
-# strike: phase at which each hoof lands. LF LR = left fore, left hind. duty: share of the stride on the ground.
+# strike: phase at which each hoof lands. The gaits are lined up so that changing from one to the next moves no leg by more than about a quarter of a stride, as in life.
+# LF LR = left fore, left hind. duty: share of the stride on the ground.
 GAITS = {
-    "walk": dict(front=0.36, scap=9, hum=12, fold=42, speed=1.42, T=1.06, duty=(0.61, 0.62), strike=dict(LH=0.00, LF=0.24, RH=0.50, RF=0.74), lift=(0.075, 0.055),
+    "walk": dict(front=0.36, scap=9, hum=12, fold=42, speed=1.42, T=1.06, duty=(0.61, 0.62), strike=dict(LH=0.26, LF=0.50, RH=0.76, RF=0.00), lift=(0.075, 0.055),
                  knee=62, hock=22, low=0.036, back=0.48, ls=1.0, neck=(4, 4.0, 2), tail=0),
-    "trot": dict(scap=9, hum=16, fold=56, speed=3.50, T=0.68, duty=(0.39, 0.40), strike=dict(LH=0.00, RF=0.00, RH=0.50, LF=0.50), lift=(0.17, 0.11),
+    "trot": dict(scap=9, hum=16, fold=56, speed=3.50, T=0.68, duty=(0.39, 0.40), strike=dict(LH=0.26, RF=0.26, RH=0.76, LF=0.76), lift=(0.17, 0.11),
                  knee=86, hock=38, low=0.050, back=0.47, front=0.32, ls=1.5, neck=(0, 1.2, 2), tail=18),
     "canter": dict(low=0.030, scap=11, hum=20, fold=62, speed=6.00, T=0.55, duty=(0.29, 0.30), strike=dict(RH=0.00, LH=0.25, RF=0.27, LF=0.50), lift=(0.21, 0.15),
-                   knee=92, hock=46, front=0.43, ls=4, neck=(8, 5.0, 1), tail=25),
+                   knee=100, hock=50, front=0.43, ls=4, neck=(8, 5.0, 1), tail=25),
     "gallop": dict(low=0.025, scap=14, hum=26, fold=70, speed=11.5, T=0.42, duty=(0.195, 0.205), strike=dict(RH=0.00, LH=0.13, RF=0.36, LF=0.50), lift=(0.29, 0.22),
-                   knee=104, hock=62, ls=8, neck=(24, 6.0, 1), tail=30),
+                   knee=122, hock=66, ls=8, neck=(24, 6.0, 1), tail=30),
 }
 
 
@@ -53,11 +54,11 @@ LIMITS = {
     "walk": dict(scapula=(-9, 9), shoulder=(-8, 8), elbow=(-13, 36), knee=(0, 60), hip=(-13, 13), stifle=(-20, 10), hock=(-9, 30),
                  fetlock=((-49, 13), (-60, 8)), coffin=(-28, 26)),
     "trot": dict(scapula=(-10, 10), shoulder=(-9, 9), elbow=(-13, 40), knee=(0, 74), hip=(-14, 14), stifle=(-28, 8), hock=(-9, 42),
-                 fetlock=((-54, 16), (-68, 14)), coffin=(-30, 28)),
-    "canter": dict(low=0.030, scapula=(-12, 12), shoulder=(-12, 12), elbow=(-15, 46), knee=(0, 84), hip=(-18, 18), stifle=(-32, 10), hock=(-10, 48),
-                   fetlock=((-60, 24), (-70, 20)), coffin=(-32, 30)),
-    "gallop": dict(low=0.025, scapula=(-15, 15), shoulder=(-15, 15), elbow=(-18, 58), knee=(0, 100), hip=(-24, 26), stifle=(-46, 12), hock=(-12, 62),
-                   fetlock=((-74, 36), (-80, 32)), coffin=(-36, 34)),
+                 fetlock=((-62, 16), (-74, 14)), coffin=(-30, 28)),
+    "canter": dict(low=0.030, scapula=(-12, 12), shoulder=(-12, 12), elbow=(-15, 46), knee=(0, 100), hip=(-18, 18), stifle=(-32, 10), hock=(-10, 48),
+                   fetlock=((-76, 22), (-82, 20)), coffin=(-32, 30)),
+    "gallop": dict(low=0.025, scapula=(-15, 15), shoulder=(-15, 15), elbow=(-18, 58), knee=(0, 122), hip=(-24, 26), stifle=(-46, 12), hock=(-12, 62),
+                   fetlock=((-94, 34), (-94, 32)), coffin=(-36, 34)),
 }
 
 
@@ -155,7 +156,7 @@ def limb_cycle(body, leg, g, trunk_D, trunk_X):
     else:                                          # standing still
         lim, fet, cof = None, (0, 0), (0, 0)
     # on the ground the fetlock is a tendon spring under the leg's load; stance runs 0 to 1, swing 1 to 2, folding deepest halfway through
-    fet_curve = key((0, -4), (1.0, 0.12 * fet[0]), (1.25, 0.85 * fet[0]), (1.5, 0.94 * fet[0]), (1.8, 0.30 * fet[0]), (1.96, -5))
+    fet_curve = key((0, -4), (1.0, 0.14 * fet[0]), (1.13, 0.68 * fet[0]), (1.28, 0.97 * fet[0]), (1.5, 0.92 * fet[0]), (1.8, 0.28 * fet[0]), (1.96, -5))
     if lim:
         load = g["force"]["load"][leg]
         fet_curve = np.where(st, forces.fetlock(leg, np.interp(ph * forces.M, np.arange(forces.M + 1), np.r_[load, load[0]])), fet_curve)
@@ -283,8 +284,9 @@ def trunk_pose(body, g, ph, still=False):
         th = now("rock")
         shift = np.array([now("sway"), now("surge"), now("rise") - g["low"]])
         if g["neck"][2] == 2:                            # walk, trot: the pelvis tips and turns with the hind legs
-            ls = g["ls"] * np.sin(2 * w + 0.6)
-            roll, yaw = (1.6 if g["duty"][0] > 0.5 else 0.7) * np.sin(w), (1.8 if g["duty"][0] > 0.5 else 0.8) * np.cos(w)
+            v = w - 2 * np.pi * g["strike"]["LH"]
+            ls = g["ls"] * np.sin(2 * v + 0.6)
+            roll, yaw = (1.6 if g["duty"][0] > 0.5 else 0.7) * np.sin(v), (1.8 if g["duty"][0] > 0.5 else 0.8) * np.cos(v)
         else:
             ls = g["ls"] * np.cos(w - 2 * np.pi * (g["strike"]["RH"] - 0.10))
         th += 0.5 * ls

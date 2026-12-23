@@ -21,7 +21,7 @@ class StrandLightingModel extends THREE.PhongLightingModel {
 
   indirect(builder) {
     super.indirect(builder);
-    builder.context.reflectedLight.indirectDiffuse.mulAssign(warmShade(diffuseColor.rgb, this.shade));
+    builder.context.reflectedLight.indirectDiffuse.mulAssign(warmShade(diffuseColor.rgb, this.shade).mul(coatUniforms.fill));
   }
 
   direct({ lightDirection, lightColor, reflectedLight }) {
@@ -75,6 +75,7 @@ export const coatUniforms = {
   winter: uniform(0),
   wet: uniform(0),
   dust: uniform(0),
+  fill: uniform(1), // light thrown back up at him by the land
   sky: uniform(new THREE.Color(0.55, 0.68, 0.85)),
 };
 

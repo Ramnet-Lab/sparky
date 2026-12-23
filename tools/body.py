@@ -97,7 +97,7 @@ def upper_legs(co, W, region, relax):
 def breast_weights(co, W, ix, relax):
     """The front of the shoulder is muscle on the humerus, not on the ribs, and hands over to the forearm along a hand's length and more."""
     x, y, h = np.abs(co[:, 0]), co[:, 1], co[:, 2]
-    ramp = np.clip((0.97 - h) / 0.36, 0, 1)
+    ramp = np.clip((0.93 - h) / 0.38, 0, 1)
     fa = ramp * ramp * (3 - 2 * ramp)
     here = band(y, -1.04, -0.92, -0.64, -0.50) * band(x, 0.03, 0.12, 0.40, 0.50) * band(h, 0.54, 0.62, 1.00, 1.16)
     out = W.copy()
@@ -126,12 +126,44 @@ def chest(co, region, relax):
     edge = 0.80 + 0.55 * np.clip(x - 0.07, 0, 0.2)
     out[:, 1] -= front * 0.030 * bell(x, 0.095, 0.060) * bell(h, edge + 0.115, 0.095)          # lobe
     out[:, 1] += front * 0.026 * bell(x, 0.0, 0.024) * band(h, 0.74, 0.82, 0.98, 1.10)           # groove between them
-    out[:, 1] -= fore * 0.046 * band(x, 0.07, 0.13, 0.20, 0.27) * band(h, 0.50, 0.68, 0.77, 0.90)  # forearm muscle reaches forward to meet the chest
+    out[:, 1] -= fore * 0.030 * band(x, 0.07, 0.13, 0.20, 0.27) * band(h, 0.50, 0.68, 0.77, 0.90)  # forearm muscle reaches forward to meet the chest
     out[:, 0] -= np.sign(co[:, 0]) * fore * 0.022 * bell(x, 0.095, 0.03) * band(h, 0.52, 0.66, 0.72, 0.80)  # and inward
     out[:, 2] += band(y, -1.0, -0.86, -0.62, -0.45) * 0.045 * np.clip(1 - (x / 0.10) ** 2, 0, 1) * band(h, 0.62, 0.72, 0.76, 0.86)  # arch between the legs
     moved = np.linalg.norm(out - co, axis=1)
     out = relax(out, 6, 0.5, np.clip(moved / 0.01, 0, 1)[:, None])
-    return relax(out, 40, 0.5, (band(y, -1.0, -0.9, -0.68, -0.56) * band(x, 0.06, 0.12, 0.24, 0.30) * band(h, 0.68, 0.76, 0.84, 0.94))[:, None])  # leg and breast run into each other
+    out = relax(out, 40, 0.5, (band(y, -1.0, -0.9, -0.68, -0.56) * band(x, 0.06, 0.12, 0.24, 0.30) * band(h, 0.68, 0.76, 0.84, 0.94))[:, None])  # leg and breast run into each other
+    return fill_front(out, relax)
+
+
+def fill_front(co, relax):
+    """Skin is drawn from the breast to the forearm over the biceps, so seen from the side there is no notch between them."""
+    x, y, h = np.abs(co[:, 0]), co[:, 1], co[:, 2]
+    zone = (y < -0.55) & (h > 0.46) & (h < 1.06) & (x < 0.32)
+    xs, hs = np.arange(0.05, 0.27, 0.01), np.arange(0.48, 1.02, 0.01)
+    gap, front = np.zeros((len(xs), len(hs))), np.zeros((len(xs), len(hs)))
+    for i, c in enumerate(xs):
+        near = zone & (np.abs(x - c) < 0.014)
+        p = np.array([(-y[near & (np.abs(h - q) < 0.012)]).max(initial=0.0) for q in hs])
+        ok = p > 0
+        if ok.sum() < 6:
+            continue
+        p = np.interp(hs, hs[ok], p[ok])
+        hull = p.copy()
+        for a in range(len(hs)):
+            for b in range(a + 2, len(hs)):
+                line = p[a] + (p[b] - p[a]) * (hs[a:b + 1] - hs[a]) / (hs[b] - hs[a])
+                hull[a:b + 1] = np.maximum(hull[a:b + 1], line)
+        gap[i], front[i] = hull - p, p
+    fi, fh = np.clip((x - xs[0]) / 0.01, 0, len(xs) - 1.001), np.clip((h - hs[0]) / 0.01, 0, len(hs) - 1.001)
+    i, k = fi.astype(int), fh.astype(int)
+    u, v = fi - i, fh - k
+    at = lambda g: (1 - u) * ((1 - v) * g[i, k] + v * g[i, k + 1]) + u * ((1 - v) * g[i + 1, k] + v * g[i + 1, k + 1])
+    skin = np.clip(1 - (at(front) + y) / 0.09, 0, 1) * zone * band(x, 0.03, 0.08, 0.24, 0.31)   # only the front of him, not the armpit
+    push = relax((0.95 * at(gap) * skin)[:, None], 8)
+    print(f"front of the shoulder filled by up to {push.max() * 1000:.0f} mm")
+    out = co.copy()
+    out[:, 1] -= push[:, 0]
+    return out
 
 
 def W_sum(W, ix, pat):
