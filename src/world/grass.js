@@ -107,6 +107,7 @@ class Presses {
   stamp(x, z, radius, depth, mx, mz, now) {
     const d = this.data, r = Math.ceil(radius / PT), ci = Math.round(x / PT), cj = Math.round(z / PT);
     for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < this.i || j < this.j || i >= this.i + PN || j >= this.j + PN) continue; // beyond what the picture covers
       const ex = i * PT - x, ez = j * PT - z, l = Math.hypot(ex, ez), a = depth * (1 - ss(radius * 0.45, radius, l));
       if (a <= 0.02) continue;
       const o = (wrap(j, PN) * PN + wrap(i, PN)) * 4;
@@ -188,6 +189,11 @@ const pushes = (root, y, presses) => {
   const off = rel.sub(share.ahead.mul(along)).toVar(), d = length(off).add(1e-4).toVar();
   const body = smoothstep(0.85, 0.2, d).mul(smoothstep(1.6, 0.6, abs(y.sub(share.horse.y))));
   push.addAssign(off.div(d).mul(body.mul(1.15)));
+  // Cuervo is low and narrow; where he sits or lies, and where someone kneels to rub him, it is pressed down
+  const rel2 = root.sub(share.dog.xz).toVar(), off2 = rel2.sub(share.dogAhead.mul(clamp(dot(rel2, share.dogAhead), -0.36, 0.40))).toVar(), d2 = length(off2).add(1e-4).toVar();
+  const close2 = smoothstep(1.2, 0.5, abs(y.sub(share.dog.y)));
+  push.addAssign(off2.div(d2).mul(smoothstep(share.dogDown.mul(0.5).add(0.42), share.dogDown.mul(0.2).add(0.12), d2).mul(close2).mul(1.1)));
+  flat.assign(max(flat, smoothstep(1.15, 0.45, d2).mul(share.dogDown).mul(close2).mul(0.92)));
   for (let i = 0; i < 4; i++) {
     const hoof = hooves.element(int(i)).toVar();
     const e = root.sub(hoof.xz).toVar(), l = length(e).add(1e-4).toVar();
@@ -277,7 +283,7 @@ function bladeMaterial(ring, k, win, presses, focus) {
     // never thinner than a pixel, or distant blades crawl
     const toEye = cameraPosition.sub(center).toVar(), dist = length(toEye).toVar();
     const pixel = dist.mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y));
-    const width = max(float(ring.width).mul(r3.mul(0.7).add(0.65)).div(thin.sqrt()).mul(select(under, 1.8, 1)), pixel.mul(1.15)).mul(smoothstep(0, 0.08, grown));
+    const width = max(float(ring.width).mul(r3.mul(0.7).add(0.65)).div(thin.sqrt()).mul(select(under, 1.8, 1)), pixel.mul(1.15)).mul(smoothstep(0, 0.08, grown)).mul(smoothstep(0.45, 1.3, dist)); // (a blade right at the eye would hide the view)
     // turn the blade a little toward the eye so it never goes to a hairline
     const V = toEye.div(dist).toVar();
     const facing = normalize(vec3(V.z, 0, V.x.negate()).add(vec3(1e-5, 0, 0)));
@@ -517,6 +523,9 @@ export class Grass {
       for (const t of [...this.rings, this.flowers]) t.reset();
     });
   }
+
+  /** Presses the grass down along a way gone: Cuervo's track. */
+  press(x, z, radius, depth, mx, mz) { this.presses.stamp(x, z, radius, depth, mx, mz, share.time.value); }
 
   /** x, z: the horse in scene meters. */
   update(x, z, camera, dt) {

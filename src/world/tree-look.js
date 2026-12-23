@@ -167,12 +167,12 @@ export function makeFar(sheets, variants, at, info, range) {
   const yaw = varying(B.y), row = varying(B.x);
   const view = varying(fract(atan(dir.x, dir.y).sub(B.y).div(Math.PI * 2)).mul(VIEWS));
   const fade = varying(smoothstep(range.mid.sub(range.band), range.mid, dist));
-  const column = mod(floor(view).add(step(dither(17), fract(view))), VIEWS);
-  const coord = vec2(column.add(clamp(uv().x, 0.01, 0.99)).div(VIEWS), row.add(clamp(float(1).sub(uv().y), 0.01, 0.99)).div(sheets.rows));
+  const sheetAt = (n) => vec2(mod(floor(view).add(n), VIEWS).add(clamp(uv().x, 0.01, 0.99)).div(VIEWS), row.add(clamp(float(1).sub(uv().y), 0.01, 0.99)).div(sheets.rows)), turn = smoothstep(0.3, 0.7, fract(view)); // one picture melts into the next as he rides round
   // sampled with the slopes of the unbroken card, so the jump between views does not blur the picture
   const gx = dFdx(uv()).div(vec2(VIEWS, sheets.rows)), gy = dFdy(uv()).div(vec2(VIEWS, sheets.rows));
   const whole = (t) => (sheets.black ? vec4(t.rgb.div(max(t.a, 0.12)).min(1), t.a) : t); // takes that black back out of the edges
-  const color = whole(texture(sheets.color.texture, coord).grad(gx, gy)), nrm = whole(texture(sheets.normals.texture, coord).grad(gx, gy));
+  const both = (sheet) => { const a = whole(texture(sheet, sheetAt(0)).grad(gx, gy)), b = whole(texture(sheet, sheetAt(1)).grad(gx, gy)), wa = a.a.mul(float(1).sub(turn)), wb = b.a.mul(turn); return vec4(a.rgb.mul(wa).add(b.rgb.mul(wb)).div(max(wa.add(wb), 0.001)), wa.add(wb)); };
+  const color = both(sheets.color.texture).toVar(), nrm = both(sheets.normals.texture);
 
   m.colorNode = Fn(() => {
     leafThin.assign(0.45);

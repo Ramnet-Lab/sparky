@@ -24,6 +24,9 @@ export const share = {
   gust: uniform(1), // strength: 0 still, 1 a fresh breeze, 2 strong
   horse: uniform(new THREE.Vector3()), // the ground under him, scene meters
   ahead: uniform(new THREE.Vector2(0, 1)), // the way he faces
+  dog: uniform(new THREE.Vector3(0, -99, 0)), // the ground under Cuervo, the way he faces, and how far down in the grass he is, 0 to 1
+  dogAhead: uniform(new THREE.Vector2(0, 1)),
+  dogDown: uniform(0),
   sun: uniform(new THREE.Vector3(0.81, 0.30, 0.50).normalize()), // toward the sun
   sunlight: uniform(new THREE.Color(1.0, 0.80, 0.54)),
 };

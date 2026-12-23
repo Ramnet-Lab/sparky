@@ -1,5 +1,5 @@
 /**
- * Traced light. Rays are followed through the real triangles of Sparky, posed as he is this frame, and of the barn:
+ * Traced light. Rays are followed through the real triangles of Sparky and Cuervo, posed as they are this frame, and of the barn:
  * toward the sun for his shadow, soft where it falls far from him, and out over the open side of every surface for the
  * sky that is hidden from it and the light that comes back off his coat and the barn's boards.
  * Rays run in the shaders of any WebGPU device; there is no use of ray tracing hardware, which browsers do not offer.
@@ -30,7 +30,8 @@ class Boxes {
         for (let i = lo; i < hi; i++) for (let c = 0; c < 3; c++) { const v = mid[ids[i] * 3 + c]; if (v < a[c]) a[c] = v; if (v > b[c]) b[c] = v; }
         const axis = [0, 1, 2].reduce((m, c) => (b[c] - a[c] > b[m] - a[m] ? c : m), 0);
         ids.subarray(lo, hi).sort((x, y) => mid[x * 3 + axis] - mid[y * 3 + axis]);
-        const half = lo + Math.ceil((hi - lo) / 2);
+        let half = lo + Math.ceil((hi - lo) / 2);
+        if (b[axis] - a[axis] > 20) { half = lo + 1; while (mid[ids[half] * 3 + axis] < (a[axis] + b[axis]) / 2) half++; } // two animals: part them first
         node.kids = [split(lo, half), split(half, hi)];
       }
       node.skip = nodes.length;
@@ -132,55 +133,66 @@ class BounceNode extends THREE.AnalyticLightNode {
 }
 
 export class Traced {
-  constructor({ renderer, scene, camera, horse, index, sun, barn, sky }) {
+  constructor({ renderer, scene, camera, horse, index, dog, sun, barn, sky }) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.sky = sky;
-    // Sparky's skin, posed here each frame
-    const { coat } = horse.meshes, g = coat.geometry, used = new Map(), small = new Uint32Array(index.length);
-    index.forEach((v, i) => { if (!used.has(v)) used.set(v, used.size); small[i] = used.get(v); });
-    const n = used.size, P = g.getAttribute('position'), I = g.getAttribute('skinIndex'), K = g.getAttribute('skinWeight');
-    this.coat = coat; this.n = n;
-    this.rest = new Float32Array(n * 3); this.now = new Float32Array(n * 3); this.bi = new Uint16Array(n * 4); this.bw = new Float32Array(n * 4);
-    for (const [v, i] of used) for (let c = 0; c < 4; c++) { if (c < 3) this.rest[i * 3 + c] = P.getComponent(v, c); this.bi[i * 4 + c] = I.getComponent(v, c); this.bw[i * 4 + c] = K.getComponent(v, c); }
-    this.mats = coat.skeleton.bones.map(() => new THREE.Matrix4());
+    // their skins, posed here each frame
+    this.herds = [];
+    const small = [];
+    let points = 0;
+    for (const [coat, list] of [[horse.meshes.coat, index], [dog.coat, dog.index]]) {
+      const g = coat.geometry, used = new Map(), P = g.getAttribute('position'), I = g.getAttribute('skinIndex'), K = g.getAttribute('skinWeight');
+      for (const v of list) { if (!used.has(v)) used.set(v, used.size); small.push(points + used.get(v)); }
+      const n = used.size, rest = new Float32Array(n * 3), bi = new Uint16Array(n * 4), bw = new Float32Array(n * 4);
+      for (const [v, i] of used) for (let c = 0; c < 4; c++) { if (c < 3) rest[i * 3 + c] = P.getComponent(v, c); bi[i * 4 + c] = I.getComponent(v, c); bw[i * 4 + c] = K.getComponent(v, c); }
+      this.herds.push({ coat, n, from: points, rest, bi, bw, mats: coat.skeleton.bones.map(() => new THREE.Matrix4()) });
+      points += n;
+    }
+    this.now = new Float32Array(points * 3);
     this.pose();
-    this.him = new Boxes(this.now, small);
+    const apart = this.now.slice();
+    for (let i = this.herds[1].from; i < points; i++) apart[i * 3] += 500; // so the first split puts each in a box of his own
+    this.him = new Boxes(apart, new Uint32Array(small));
+    this.him.fit(this.now);
     this.barn = barn ? this.still(barn) : null;
     this.barnAt = uniform(new THREE.Vector3()); // the barn's triangles are kept in its own place
     if (barn) this.barnAt.value.copy(barn.position);
     onShift((dx, dz) => { this.barnAt.value.x += dx; this.barnAt.value.z += dz; this.lost = true; });
 
     // his shadow: rays from every lit point toward the sun
-    for (const m of [coat, horse.meshes.hoof]) if (m) m.castShadow = false;
-    const him = this.him, center = this.center = uniform(new THREE.Vector3());
-    this.whole = uniform(coat.matrixWorld);
-    const his = new Set([coat, horse.meshes.coatHairs, horse.meshes.strands, horse.meshes.hair, ...horse.fur].filter(Boolean).map((m) => m.material));
+    for (const m of [horse.meshes.coat, horse.meshes.hoof, dog.coat]) if (m) m.castShadow = false;
+    const him = this.him, center = this.center = uniform(new THREE.Vector3()), second = this.second = uniform(new THREE.Vector3());
+    const his = new Set([horse.meshes.strands, horse.meshes.hair, dog.meshes.eye, dog.meshes.collar, dog.meshes.dark, dog.meshes.metal, dog.meshes.tongue, dog.meshes.teeth, dog.meshes.mouth].filter(Boolean).map((m) => m.material));
     // on himself one ray per skin point is plenty: coat, fur and hair lie many layers deep
     const own = () => varying(Fn(() => {
       const p = positionWorld.add(share.sun.mul(0.02));
       return select(follow({ box: texture(him.box), tri: texture(him.tri), o: p, d: share.sun, far: float(4), any: float(1) }).w.greaterThan(0), float(0), float(1));
     })());
     // the sun on every point of his skin, found once a frame; coat, fur and body hairs all read it from there
-    const skin = g.getAttribute('position').count, seen = instancedArray(skin, 'float');
-    this.touch = Fn(() => {
-      const p = this.whole.mul(vec4(computeSkinning(coat), 1)).xyz.add(share.sun.mul(0.02)).toVar();
+    const skins = new Map(), hairs = new Map();
+    this.touches = [[horse.meshes.coat, horse.fur, horse.meshes.coatHairs], [dog.coat, dog.fur, dog.meshes.hairs]].map(([coat, fur, single]) => {
+    const skin = coat.geometry.getAttribute('position').count, seen = instancedArray(skin, 'float'), whole = uniform(coat.matrixWorld), read = storage(seen.value, 'float', skin).toReadOnly();
+    for (const m of [coat, ...fur]) skins.set(m.material, read);
+    if (single) hairs.set(single.material, read);
+    return Fn(() => {
+      const p = whole.mul(vec4(computeSkinning(coat), 1)).xyz.add(share.sun.mul(0.02)).toVar();
       const light = float(0).toVar();
       for (const k of [-0.5, 0.5]) light.addAssign(select(follow({ box: texture(him.box), tri: texture(him.tri), o: p, d: normalize(share.sun.add(vec3(k * SOFT, k * SOFT, -k * SOFT))), far: float(4), any: float(1) }).w.greaterThan(0), float(0), float(0.5)));
       seen.element(instanceIndex).assign(light);
     })().compute(skin);
-    const skins = new Set([coat, ...horse.fur].map((m) => m.material)), hairs = horse.meshes.coatHairs?.material, read = storage(seen.value, 'float', skin).toReadOnly();
+    });
     const shade = Fn((_, builder) => {
-      if (skins.has(builder.material)) return varying(read.element(vertexIndex));
-      if (hairs && builder.material === hairs) return varying(read.element(int(attribute('tangent', 'vec4').w.add(0.5))));
+      if (skins.has(builder.material)) return varying(skins.get(builder.material).element(vertexIndex));
+      if (hairs.has(builder.material)) return varying(hairs.get(builder.material).element(int(attribute('tangent', 'vec4').w.add(0.5))));
       if (his.has(builder.material)) return own();
       const L = share.sun, p = positionWorld.add(L.mul(0.014)).toVar(), to = center.sub(p).toVar(), along = dot(to, L).toVar();
       const light = float(1).toVar();
-      const close = length(to.sub(L.mul(max(along, 0)))).toVar();
+      const close = length(to.sub(L.mul(max(along, 0)))).toVar(), to2 = second.sub(p).toVar(), along2 = dot(to2, L).toVar(), close2 = length(to2.sub(L.mul(max(along2, 0)))).toVar();
       const A = normalize(L.cross(vec3(0, 1, 0.01))).toVar(), B = L.cross(A).toVar();
       const spin = fract(float(52.9829189).mul(fract(dot(floor(screenCoordinate.xy), vec2(0.06711056, 0.00583715))))).mul(6.2831853).toVar();
       const box = texture(him.box), tri = texture(him.tri);
       const sum = float(0).toVar();
       const ray = (i) => { const r = Math.sqrt((i + 0.5) / RAYS) * SOFT, th = spin.add(i * 2.399963); return select(follow({ box, tri, o: p, d: normalize(L.add(A.mul(cos(th).mul(r))).add(B.mul(sin(th).mul(r)))), far: float(9), any: float(1) }).w.greaterThan(0), float(1), float(0)); };
-      THREE.TSL.If(close.lessThan(1.75).and(along.greaterThan(-1.75)), () => {
+      THREE.TSL.If(close.lessThan(1.75).and(along.greaterThan(-1.75)).or(close2.lessThan(0.75).and(along2.greaterThan(-0.75))), () => {
         if (builder.material.oneRay) sum.assign(ray(2)); // a blade is thinner than the soft edge itself
         else { for (let i = 0; i < 3; i++) sum.addAssign(ray(i));
         // all three agree: well inside or outside the edge. Otherwise look closer
@@ -216,18 +228,21 @@ export class Traced {
   }
 
   pose() {
-    const { bones, boneInverses } = this.coat.skeleton, { rest, now, bi, bw, mats, n } = this;
-    bones.forEach((b, i) => mats[i].multiplyMatrices(b.matrixWorld, boneInverses[i]));
-    for (let i = 0; i < n; i++) {
-      const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2];
-      let X = 0, Y = 0, Z = 0;
-      for (let k = i * 4; k < i * 4 + 4; k++) {
-        const w = bw[k];
-        if (!w) continue;
-        const e = mats[bi[k]].elements;
-        X += w * (e[0] * x + e[4] * y + e[8] * z + e[12]); Y += w * (e[1] * x + e[5] * y + e[9] * z + e[13]); Z += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+    const { now } = this;
+    for (const { coat, n, from, rest, bi, bw, mats } of this.herds) {
+      const { bones, boneInverses } = coat.skeleton;
+      bones.forEach((b, i) => mats[i].multiplyMatrices(b.matrixWorld, boneInverses[i]));
+      for (let i = 0; i < n; i++) {
+        const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2], o = (from + i) * 3;
+        let X = 0, Y = 0, Z = 0;
+        for (let k = i * 4; k < i * 4 + 4; k++) {
+          const w = bw[k];
+          if (!w) continue;
+          const e = mats[bi[k]].elements;
+          X += w * (e[0] * x + e[4] * y + e[8] * z + e[12]); Y += w * (e[1] * x + e[5] * y + e[9] * z + e[13]); Z += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+        }
+        now[o] = X; now[o + 1] = Y; now[o + 2] = Z;
       }
-      now[i * 3] = X; now[i * 3 + 1] = Y; now[i * 3 + 2] = Z;
     }
   }
 
@@ -247,7 +262,7 @@ export class Traced {
 
   /** `depth`: the picture's depth texture node, once it exists. */
   passes(depth) {
-    const { back, eye, tick, size, him, barn, barnAt, center } = this;
+    const { back, eye, tick, size, him, barn, barnAt, center, second } = this;
     const place = (at) => { const p = back.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), depth.sample(at).r, 1)); return p.xyz.div(p.w); };
     const facing = (at, p, px) => { // the way the surface faces, from the nearer neighbor on each side
       const l = place(at.sub(vec2(px.x, 0))), r = place(at.add(vec2(px.x, 0))), u = place(at.sub(vec2(0, px.y))), d = place(at.add(vec2(0, px.y)));
@@ -260,7 +275,7 @@ export class Traced {
     const trace = new THREE.NodeMaterial();
     trace.fragmentNode = Fn(() => {
       const at = screenUV.toVar(), out = vec4(0, 0, 0, 1).toVar(), p = place(at).toVar(), far = length(p.sub(eye)).toVar();
-      const nearHim = length(p.sub(center)).lessThan(4.6).toVar();
+      const nearHim = length(p.sub(center)).lessThan(4.6).or(length(p.sub(second)).lessThan(2.2)).toVar();
       const q = p.sub(barnAt).toVar(), nearBarn = barn ? abs(q.x).lessThan(12).and(q.z.greaterThan(-25)).and(q.z.lessThan(7)).and(q.y.lessThan(10)).toVar() : null;
       THREE.TSL.If(far.lessThan(60).and(nearBarn ? nearHim.or(nearBarn) : nearHim), () => {
         const n = facing(at, p, px).toVar(), cell = floor(at.mul(size)).toVar(), start = p.add(n.mul(float(0.012).add(far.mul(0.0012)))).toVar();
@@ -271,7 +286,7 @@ export class Traced {
           const t = float(-1).toVar(), hn = vec3(0, 1, 0).toVar(), skin = vec3(0).toVar(), reach = float(3.4).toVar();
           THREE.TSL.If(nearHim, () => {
             const h = follow({ box: texture(him.box), tri: texture(him.tri), o: start, d, far: float(3.4), any: float(0) }).toVar();
-            THREE.TSL.If(h.w.greaterThan(0), () => { t.assign(h.w); hn.assign(h.xyz); skin.assign(vec3(0.50, 0.26, 0.085)); });
+            THREE.TSL.If(h.w.greaterThan(0), () => { t.assign(h.w); hn.assign(h.xyz); skin.assign(select(length(start.add(d.mul(h.w)).sub(second)).lessThan(0.75), vec3(0.36, 0.145, 0.045), vec3(0.50, 0.26, 0.085))); });
           });
           if (barn) THREE.TSL.If(nearBarn, () => {
             const h = follow({ box: texture(barn.box), tri: texture(barn.tri), o: start.sub(barnAt), d, far: select(t.greaterThan(0), t, float(7)), any: float(0) }).toVar();
@@ -313,13 +328,13 @@ export class Traced {
     this.quads = [new THREE.QuadMesh(trace), new THREE.QuadMesh(calm)];
   }
 
-  /** Before the picture: Sparky's triangles where they are now. */
+  /** Before the picture: their triangles where they are now. */
   update() {
     this.pose();
     this.him.fit(this.now);
-    this.renderer.compute(this.touch);
+    for (const t of this.touches) this.renderer.compute(t);
     const B = this.him.box.image.data;
-    this.center.value.set((B[0] + B[4]) / 2, (B[1] + B[5]) / 2, (B[2] + B[6]) / 2);
+    this.him.nodes[0].kids.forEach((k, i) => (i ? this.second : this.center).value.set((B[k * 8] + B[k * 8 + 4]) / 2, (B[k * 8 + 1] + B[k * 8 + 5]) / 2, (B[k * 8 + 2] + B[k * 8 + 6]) / 2));
     const s = this.sky.sun, f = this.sky.fill;
     this.sunlight.value.copy(s.color).multiplyScalar(s.intensity);
     this.skylight.value.copy(f.color).multiplyScalar(f.intensity);

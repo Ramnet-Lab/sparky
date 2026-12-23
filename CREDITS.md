@@ -2,6 +2,8 @@
 
 - **Horse mesh:** [Horse](https://blendswap.com/blend/17172) by Tarnyloo, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed here: proportions, legs, feet, chest, skin weights, coat and hair are all reworked.
 - **Rigged file it came in:** [Horse Rigged All Gaits](https://blendswap.com/blend/28627) by fdoss001 (skeleton and skin weights), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- **Boxer mesh:** [Blue eyed boxer dog](https://sketchfab.com/3d-models/8a495827f4c245889ce9be6526e429cd) by PusztaiAndras, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed here: head, ears, tail and proportions reshaped, and the skeleton, mouth, eyes, collar and coat made new.
+- **Hand:** the generic hand of [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles), MIT. Changed here: smoothed, and given a forearm, nails and skin.
 - **Rendering:** [three.js](https://github.com/mrdoob/three.js), MIT.
 - **Lettering:** [Hepta Slab](https://github.com/mjlagattuta/Hepta-Slab), SIL Open Font License 1.1.
 
@@ -28,12 +30,19 @@ Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the
 - [Horse Graze 1](https://freesound.org/s/577803/) by DrinkingWindGames
 - [Horse Grazing and Snorting](https://freesound.org/s/819895/) by naturenotesuk
 - [frog pond 01](https://freesound.org/s/766945/) by busabx
+- [Dog panting (Jasper Panting)](https://freesound.org/s/803720/) by designerschoice
+- [DogGrunt](https://freesound.org/s/163282/) by TobiasKosmos
+- [A dog shaking itself out](https://freesound.org/s/635908/) by pfranzen
+- [Dog Lapping Water](https://freesound.org/s/807761/) by designerschoice
 
 The CC0 recordings are listed in [credits.txt](public/sounds/credits.txt).
 
-Joint ranges, stride timing and ground forces follow published measurements of horses:
+Joint ranges, stride timing and ground forces follow published measurements of horses and dogs:
 
 - [Joint angles and forces in 35 Criollo horses, walk and trot](https://www.scielo.br/j/cr/a/78nBthf7XrxbTZFn6jjWJVt/?lang=en)
 - [Vertical ground reaction forces, J Exp Biol 210:1885](https://journals.biologists.com/jeb/article/210/11/1885/16828/Validation-of-vertical-ground-reaction-forces-on)
 - [Forces of overground galloping, J Exp Biol 222:jeb204107](https://journals.biologists.com/jeb/article/222/16/jeb204107/223413/Ground-reaction-forces-of-overground-galloping-in)
 - [Transitions between walk and trot, USDF 2009](https://www.usdf.org/EduDocs/The-Horse/horsehealthconnection_TransitionsBetweenWalkandTrot_2009_aug-2.pdf)
+- [Head, neck and trunk at walk, trot and canter, J Exp Biol 211:3889](https://journals.biologists.com/jeb/article/211/24/3889/18018/Stabilization-and-mobility-of-the-head-neck-and)
+- [Speed and stride in racehorses, J Exp Biol 209:4389](https://journals.biologists.com/jeb/article/209/21/4389/16347/Effect-of-speed-on-stride-parameters-in-racehorses)
+- [Steady locomotion in dogs, J Exp Biol 211:138](https://journals.biologists.com/jeb/article/211/1/138/17472/Steady-locomotion-in-dogs-temporal-and-associated)

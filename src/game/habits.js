@@ -4,6 +4,7 @@ import { noise } from '../world/height.js';
 
 const { clamp } = THREE.MathUtils, rand = (a, b) => a + Math.random() * (b - a), near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const bump = (t) => (t > 0 && t < 1 ? Math.sin(Math.PI * t) : 0);
+const LIPS = [['lipU', 0, 1.363, 1.473], ['lipU', 0, 1.348, 1.462], ['lipL', 0, 1.327, 1.438], ['lipL', 0, 1.320, 1.414]]; // the lowest of his mouth, whichever way he holds his head
 const MOUTH = { // how each voice shapes his face: jaw, upper lip, lower lip, nostrils, head up
   whinny: { jaw: 0.72, lift: 0.55, droop: 0.45, flare: 1, up: 0.34 }, nicker: { jaw: 0.10, lift: 0.18, droop: 0.12, flare: 1, up: 0.03 },
   snort: { jaw: 0.05, lift: 0.35, droop: 0.4, flare: 1.4, up: -0.06, flutter: 1 }, sigh: { jaw: 0.08, lift: 0.1, droop: 0.55, flare: 0.8, up: -0.05, flutter: 0.35 },
@@ -43,6 +44,7 @@ export class Habits {
     const s = this.stride, w = this.face.want, toss = s.toss, still = s.speed < 0.3;
     this.clock += dt; this.t += dt;
     const c = this.clock;
+    s.chin += ((this.act === 'drink' && still ? 0.5 : 0) * Math.min(1, s.bow.a * 1.3) - s.chin) * (1 - Math.exp(-dt * 2.5));
     this.loved = Math.max(0, this.loved - dt); this.joy = Math.max(0, this.joy - dt * (this.loved ? 0 : 0.06));
     const bliss = this.loved ? this.joy : this.joy * 0.6;
     for (const k in w) w[k] = 0;
@@ -152,9 +154,12 @@ export class Habits {
     if (Math.floor(this.beat) > Math.floor(was)) { this.chews--; this.sound.play('chew', { level: 0.8 }); if (this.chews <= 0) { this.beat = 0; this.held = 0; this.left = null; } }
   }
 
-  /** Lets his head down until the lips touch water that stands at height `level`, and keeps it there. */
+  /** Lets his head down until only his lips are in the water that stands at height `level`, the nostrils well clear, and keeps it there. */
   sup(dt, level, wetAt) {
-    const lip = this.face.lipL.bone.getWorldPosition(this.mouth), off = lip.y - (level - 0.004), s = this.stride;
+    const s = this.stride, lip = this.mouth, low = this.low ??= new THREE.Vector3();
+    lip.y = Infinity;
+    for (const [part, at] of this.lips ??= LIPS.map(([part, ...p]) => { const b = this.face[part].bone, k = this.face.skeleton; return [b, new THREE.Vector3(...p).applyMatrix4(k.boneInverses[k.bones.indexOf(b)])]; })) if (low.copy(at).applyMatrix4(part.matrixWorld).y < lip.y) lip.copy(low);
+    const off = lip.y - (level - 0.014);
     this.reach = clamp((this.reach ?? 0.6) + clamp(off * 1.6, -0.5, 0.35) * dt, 0.3, 1.14);
     s.graze = this.reach;
     this.wet = Math.abs(off) < 0.035 && wetAt(lip.x, lip.z);
@@ -169,7 +174,7 @@ export class Habits {
     w.jaw = 0.03 + 0.07 * gulp; w.lift = -0.12 + 0.1 * gulp; w.droop = 0.12;
     this.stride.toss.pitch += gulp * dt * 0.05;
     for (const k of ['pinL', 'pinR']) w[k] += 0.4 * gulp;
-    if (Math.floor(this.beat) > Math.floor(was)) { this.sound.play('sip', { level: 0.9 }); this.face.lipL.bone.getWorldPosition(this.mouth); this.sip(this.mouth.x, this.mouth.z); }
+    if (Math.floor(this.beat) > Math.floor(was)) { this.sound.play('sip', { level: 0.9 }); this.sip(this.mouth.x, this.mouth.z); }
   }
 }
 

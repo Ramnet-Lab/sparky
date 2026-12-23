@@ -1,4 +1,5 @@
-/** Everything you hear: hooves, water, the horse's voice, breath and grazing, the brush, wind, leaves, birds, crickets, the pond and the barn. All from field recordings. */
+/** Everything you hear: hooves, water, the horse's voice, breath and grazing, the brush, the dog and the whistle that calls him, wind, leaves, birds, crickets, the pond and the barn. All from field recordings. */
+import { at as place } from '../files.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const between = (a, b) => a + Math.random() * (b - a);
@@ -8,8 +9,12 @@ const HOOF = { grass: 1.3, dirt: 1.35, wood: 1.0 };
 const LOOSE = { dirt: ['grit', 1.25], grass: ['blades', 0.7] }; // what the hoof stirs up, and how loud
 // name -> [level, how much of the barn echo it picks up]
 const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1], sigh: [0.65, 1], yawn: [0.7, 1], sip: [0.6, 1], tear: [0.5, 1], chew: [0.65, 1] };
+// the dog, and the person calling him; same [level, unused echo share] shape as above
+const DOG = { bark: [0.6, 1], woo: [0.65, 1], whine: [0.75, 1], grunt: [0.65, 1], sniff: [0.55, 1], flap: [0.6, 1], lap: [0.6, 1], sneeze: [0.55, 1], jingle: [0.45, 1], paw: [0.7, 1] };
+Object.assign(VOICE, DOG, { whistle: [0.55, 1] });
+const DOG_VOICES = 3; // most dog sounds at once; paws, panting and rubbing have their own limits
 const STEP = 0.015; // loudness envelope step, seconds
-const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42 }; // for when nothing has loaded
+const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.45, woo: 0.9, whine: 0.6, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1 }; // for when nothing has loaded
 const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
 
 export class Sound {
@@ -41,6 +46,13 @@ export class Sound {
     this._dripAt = 0;
     this._herdAt = 0;
     this._brushAt = 0;
+    this._rubAt = 0;
+    this._dogEnds = []; // when each sounding dog voice finishes
+    this._pant = null; // { out, side, on } once he first pants
+    this._pantAt = 0;
+    this._pantSet = 0;
+    this._pawAt = 0;
+    this._jingleAt = 0;
   }
 
   /** Fetches and decodes. Never throws: a missing file only leaves that sound out. */
@@ -51,9 +63,8 @@ export class Sound {
   async _load() {
     const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
     if (!Offline) return;
-    const base = `${import.meta.env.BASE_URL}sounds/`;
     const decoder = new Offline(1, 1, 32000); // decoding needs no tap, so it can happen early
-    const get = async (file) => { const r = await fetch(base + file); if (!r.ok) throw new Error(file); return r; };
+    const get = async (file) => { const r = await fetch(place(`sounds/${file}`)); if (!r.ok) throw new Error(file); return r; };
     const audio = async (name) => {
       try {
         const bytes = await (await get(`${name}.m4a`)).arrayBuffer();
@@ -317,12 +328,12 @@ export class Sound {
     this.counts.breath++;
   }
 
-  /** His voice and mouth noises; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
+  /** The horse's and the dog's voices and mouth noises, and the whistle; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
   play(name, { far = 0, pan = 0, rate = 1, level = 1 } = {}) {
     if (!VOICE[name] || !(level > 0) || !(rate > 0)) return null;
     const kind = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
     const take = this.index && this._take(kind), speed = rate * between(0.96, 1.03), away = Math.max(0, far), late = away / 340;
-    if (take && this._live()) {
+    if (take && this._live() && (!DOG[name] || this._dogRoom(late + take[1] / speed))) {
       const c = this.ctx, g = c.createGain(), nodes = [g];
       g.gain.value = (VOICE[name][0] * level) / (1 + away / 25);
       const link = (node) => { nodes[nodes.length - 1].connect(node); nodes.push(node); };
@@ -342,6 +353,63 @@ export class Sound {
         return a + (b - a) * (k - i);
       },
     };
+  }
+
+  /** Claims one of the dog's voices for that many seconds, if one is free. */
+  _dogRoom(seconds) {
+    const now = this.ctx.currentTime;
+    this._dogEnds = this._dogEnds.filter((end) => end > now);
+    if (this._dogEnds.length >= DOG_VOICES) return false;
+    this._dogEnds.push(now + seconds);
+    return true;
+  }
+
+  /** One paw on the ground, far in meters; now and then the tags on his collar ring. */
+  dogStep(far = 0, pan = 0, speed = 1) {
+    if (!this._live() || far > 40) return;
+    const now = this.ctx.currentTime;
+    if (now < this._pawAt) return; // feet that land together are one sound
+    this._pawAt = now + 0.028;
+    const pace = clamp(speed / 7, 0, 1), near = 1 / (1 + Math.max(0, far) / 8), side = clamp(pan, -1, 1);
+    this._shot('paw', VOICE.paw[0] * (0.45 + 0.55 * pace) * near * between(0.8, 1.15), side, between(0.9, 1.1), this.horseBus);
+    if (speed > 0.5 && now >= this._jingleAt && Math.random() < 0.1 + 0.25 * pace) {
+      this._jingleAt = now + between(0.7, 1.8);
+      this._shot('jingle', VOICE.jingle[0] * (0.4 + 0.6 * pace) * near * between(0.7, 1.1), side, between(0.95, 1.05), this.horseBus, now + between(0.01, 0.04));
+    }
+  }
+
+  /** Call every frame: level 0..1 is how hard he pants. Takes follow one another, quicker and louder as it rises. */
+  pant(level = 0, far = 0, pan = 0) {
+    if (!this._live()) return;
+    const c = this.ctx, now = c.currentTime, hard = clamp(level, 0, 1), on = hard > 0.03 && far < 40;
+    if (!this._pant) {
+      if (!on) return;
+      const out = c.createGain(), side = c.createStereoPanner ? c.createStereoPanner() : null;
+      out.gain.value = 0;
+      if (side) { out.connect(side); side.connect(this.horseBus); } else out.connect(this.horseBus);
+      this._pant = { out, side };
+    }
+    if (now >= this._pantSet || on !== this._pant.on) { // many calls a second: a few changes are enough
+      this._pantSet = now + 0.08;
+      this._pant.on = on;
+      this._pant.out.gain.setTargetAtTime(on ? (0.3 + 0.6 * hard) / (1 + Math.max(0, far) / 6) : 0, now, on ? 0.12 : 0.06);
+      this._pant.side?.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.1);
+    }
+    if (!on || now < this._pantAt - 0.05) return;
+    const take = this._take('pant');
+    if (!take) return;
+    const rate = (0.85 + 0.4 * hard) * between(0.97, 1.03), when = Math.max(now, this._pantAt), g = c.createGain();
+    g.connect(this._pant.out);
+    this._source(take, rate, when, g).onended = () => g.disconnect();
+    this._pantAt = when + take[1] / rate - 0.06; // the fades overlap, so there is no hole between takes
+  }
+
+  /** One stroke of a hand through his coat; calls while a stroke is still sounding are ignored. */
+  rub(strength = 0.6) {
+    if (!this._live() || this.ctx.currentTime < this._rubAt) return;
+    const s = clamp(strength, 0, 1);
+    this._rubAt = this.ctx.currentTime + between(0.27, 0.36) - 0.08 * s;
+    this._shot('rub', 0.3 + 0.6 * s, between(-0.12, 0.12), between(0.88, 1) + 0.14 * s, this.horseBus);
   }
 
   /** RMS of a take in 15 ms steps, quick to open and slower to close, scaled so its loudest is 1. */

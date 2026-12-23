@@ -2,10 +2,10 @@
 import * as THREE from 'three/webgpu';
 
 export const VIEWS = {
-  chase: { name: 'Behind him', yaw: Math.PI, pitch: 0.17, far: 5.3, up: 1.32, ahead: 0.35, fov: 46, follow: 1 },
-  side: { name: 'Beside him', yaw: Math.PI * 0.56, pitch: 0.05, far: 5.6, up: 1.05, ahead: 0.35, fov: 40, follow: 2 },
-  back: { name: 'On his back', yaw: Math.PI, pitch: 0.12, far: 0.02, up: 2.12, ahead: -0.12, fov: 64, follow: 3 },
-  free: { name: 'Free', yaw: Math.PI, pitch: 0.17, far: 5.8, up: 1.15, ahead: 0.2, fov: 46, follow: 0 },
+  chase: { name: 'Follow', yaw: Math.PI, pitch: 0.17, far: 5.3, up: 1.32, ahead: 0.35, fov: 46, follow: 1 },
+  side: { name: 'Side', yaw: Math.PI * 0.56, pitch: 0.05, far: 5.6, up: 1.05, ahead: 0.35, fov: 40, follow: 2 },
+  back: { name: 'Riding', yaw: Math.PI, pitch: 0.12, far: 0.02, up: 2.12, ahead: -0.12, fov: 64, follow: 3 },
+  free: { name: 'Free look', yaw: Math.PI, pitch: 0.17, far: 5.8, up: 1.15, ahead: 0.2, fov: 46, follow: 0 },
 };
 const { clamp, lerp, damp } = THREE.MathUtils;
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -32,6 +32,8 @@ export class Eye {
 
   /** `look`: radians asked for. `held`: a finger or the mouse button is still down, so the eye stays where it was put. */
   update(dt, stride, look, zoom, held = false) {
+    if (this.who !== stride) { this.slide = this.who ? 0 : 1; this.who = stride; } // from one animal to the other in one smooth move
+    this.slide = Math.min(1, this.slide + dt / 1.7);
     const f = this.frame, v = f ? { ...VIEWS[this.view], ...f } : VIEWS[this.view], tall = this.camera.aspect < 1, fast = clamp(stride.speed / 12, 0, 1);
     this.settle = Math.min(1, this.settle + dt / 1.1);
     const k = lerp(2.5, 9, this.settle);
@@ -54,8 +56,8 @@ export class Eye {
     const sin = Math.sin(stride.yaw), cos = Math.cos(stride.yaw), rise = v.follow === 3 ? stride.lift.y - stride.ref.y : 0;
     at.set(stride.place.x + sin * this.ahead, stride.place.y + this.up + rise, stride.place.z + cos * this.ahead);
     if (this.fresh) { this.point.copy(at); this.fresh = false; }
-    const lag = v.follow === 3 ? 40 : 12; // he can surge a little ahead of the eye
-    this.point.x = damp(this.point.x, at.x, lag, dt); this.point.z = damp(this.point.z, at.z, lag, dt); this.point.y = damp(this.point.y, at.y, v.follow === 3 ? 30 : 7, dt);
+    const lag = lerp(2.4, v.follow === 3 ? 40 : 12, this.slide * this.slide); // he can surge a little ahead of the eye
+    this.point.x = damp(this.point.x, at.x, lag, dt); this.point.z = damp(this.point.z, at.z, lag, dt); this.point.y = damp(this.point.y, at.y, lerp(2.4, v.follow === 3 ? 30 : 7, this.slide * this.slide), dt);
     const far = this.far * (v.follow === 3 ? 1 : this.zoom * (tall ? (v.follow === 2 ? 1.75 : f?.world || f?.now === undefined && f ? 1.35 : 1.22) : 1));
     let open = far;
     if (this.blocked && far > 1) open = Math.max(1.3, Math.min(far, this.blocked(this.point.x, this.point.z, this.yaw, far + 0.4) + 0.2));

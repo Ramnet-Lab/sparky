@@ -1,7 +1,7 @@
 /** Sky, sun, clouds, haze, sky light and sun shadows. The sky's colors are worked out once per hour change and shared by the dome, the haze and the sky light, so they always agree. */
 import * as THREE from 'three/webgpu';
 import {
-  Break, Fn, If, Loop, abs, acos, cameraPosition, clamp, dot, exp, float, floor, fract, int, length, max, min, mix, normalWorldGeometry, normalize, output, pass, positionWorld, pow, rtt, screenUV, sin, smoothstep, sqrt, texture, texture3D, uniform, uniformArray, uv, vec2, vec3, vec4,
+  Break, Fn, If, Loop, abs, acos, cameraPosition, clamp, dot, exp, float, floor, fract, int, length, reference, max, min, mix, normalWorldGeometry, normalize, output, pass, positionWorld, pow, rtt, screenUV, sin, smoothstep, sqrt, texture, texture3D, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -28,6 +28,22 @@ const EARTH = 6360000, TOP = EARTH + 80000, EYE = EARTH + 250;
 const BR = [5.8e-6, 13.5e-6, 33.1e-6], BM = 9e-6, BME = 10e-6, BO = [0.65e-6, 1.88e-6, 0.085e-6];
 const densR = (h) => Math.exp(-h / 8000), densM = (h) => Math.exp(-h / 1200), densO = (h) => Math.max(0, 1 - Math.abs(h - 25000) / 15000);
 const TH = 24, TM = 64;
+/**
+ * Soft shadow edges from a smooth tent of neighboring texels. The built-in filter turns its few taps at random in every pixel,
+ * which shows as a mesh of dots along every edge; this one gives each pixel the same smooth weights.
+ */
+const tent = (wide) => Fn(({ depthTexture, shadowCoord, shadow, depthLayer }) => {
+  const size = reference('mapSize', 'vec2', shadow), at = shadowCoord.xy.mul(size).add(0.5), base = floor(at).toVar(), f = at.sub(base).toVar();
+  base.assign(base.sub(0.5));
+  const lit = (x, y) => { let d = texture(depthTexture, base.add(vec2(x, y)).div(size)); if (depthTexture.isArrayTexture) d = d.depth(depthLayer); return d.compare(shadowCoord.z); };
+  const taps = (s) => (wide
+    ? [[s.mul(-3).add(4), s.mul(-2).add(3).div(s.mul(-3).add(4)).sub(2)], [float(7), s.add(3).div(7)], [s.mul(3).add(1), s.div(s.mul(3).add(1)).add(2)]]
+    : [[s.mul(-2).add(3), s.negate().add(2).div(s.mul(-2).add(3)).sub(1)], [s.mul(2).add(1), s.div(s.mul(2).add(1)).add(1)]]);
+  const sum = float(0).toVar();
+  for (const [a, x] of taps(f.x)) for (const [b, y] of taps(f.y)) sum.addAssign(a.mul(b).mul(lit(x, y)));
+  return sum.div(wide ? 144 : 16);
+});
+const tent3 = tent(false), tent5 = tent(true);
 const reach = (r, mu) => -r * mu + Math.sqrt(Math.max(0, r * r * (mu * mu - 1) + TOP * TOP));
 
 function transmittanceTable() {
@@ -167,7 +183,7 @@ export class Sky {
     sun.shadow.mapSize.set(this.tier.map, this.tier.map);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 150 + this.tier.far * 1.8 + 100;
-    sun.shadow.radius = 1.6;
+    sun.shadow.filterNode = quality === 'low' ? tent3 : tent5;
     const { splits, far, cascades } = this.tier;
     this.csm = new CSMShadowNode(sun, { cascades, maxFar: far, lightMargin: 150, mode: 'custom', customSplitsCallback: (n, near, f, out) => { for (const s of splits) out.push(Math.min(1, s / f)); } });
     this.csm.fade = quality === 'high';

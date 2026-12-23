@@ -2,13 +2,14 @@ import * as THREE from 'three/webgpu';
 import {
   atan, Fn, mx_noise_float, attribute, clamp, diffuseColor, dot, float, floor, fract, hash, mix,
   normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection, pow,
-  fwidth, log2, max, sin, smoothstep, tangentView, texture, uniform, uv, vec2, vec3, property, varying, cameraViewMatrix, modelNormalMatrix, modelWorldMatrixInverse, vec4, cameraPosition, cameraProjectionMatrix, cross, screenSize, tangentLocal, int, ivec2, select, textureLoad,
+  fwidth, log2, max, sin, smoothstep, tangentView, texture, uniform, uv, vec2, vec3, property, varying, cameraViewMatrix, modelNormalMatrix, modelWorldMatrixInverse, vec4, cameraPosition, cameraProjectionMatrix, cross, screenSize, tangentLocal, int, ivec2, select, textureLoad, vertexIndex,
 } from 'three/tsl';
 import { SKIN_WIDTH } from './hairsim.js';
 
 const hairShift = property('float', 'hairShift');
 const hairGloss = property('float', 'hairGloss');
 const hairThin = property('float', 'hairThin');
+const hairComb = property('vec3', 'hairComb'); // how far the brush has turned the hair from its natural lie, in view space
 
 /** Two-lobe strand lighting (Kajiya-Kay with shifted highlights) used by coat, mane and tail. */
 class StrandLightingModel extends THREE.PhongLightingModel {
@@ -17,20 +18,25 @@ class StrandLightingModel extends THREE.PhongLightingModel {
     this.wrap = wrap;
     this.through = through;
     this.shade = shade;
+    this.pale = wrap > 0.4; // mane, forelock and tail
   }
 
   indirect(builder) {
     super.indirect(builder);
-    builder.context.reflectedLight.indirectDiffuse.mulAssign(warmShade(diffuseColor.rgb, this.shade).mul(coatUniforms.fill));
+    const soft = builder.context.reflectedLight.indirectDiffuse, bright = vec3(0.2126, 0.7152, 0.0722);
+    // pale hair is lit in the shade by light handed from strand to strand, which takes on the hair's own cream and loses the blue of the sky
+    if (this.pale) soft.assign(mix(soft, diffuseColor.rgb.mul(dot(soft, bright)).div(max(dot(diffuseColor.rgb, bright), 0.02)), 0.8));
+    soft.mulAssign(warmShade(diffuseColor.rgb, this.shade).mul(coatUniforms.fill));
   }
 
   direct({ lightDirection, lightColor, reflectedLight }) {
     const N = normalView, V = positionViewDirection, L = lightDirection;
-    const T = normalize(tangentView);
+    const T = normalize(tangentView.add(hairComb));
     const nl = dot(N, L);
     const w = float(this.wrap);
     const diff = clamp(nl.add(w).div(w.add(1)), 0, 1);
-    reflectedLight.directDiffuse.addAssign(diff.mul(diff).mul(lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI));
+    const velvet = clamp(dot(hairComb, L.sub(V)).mul(0.11).add(1), 0.82, 1.18); // nap turned to the light is paler, turned to the eye darker
+    reflectedLight.directDiffuse.addAssign(diff.mul(diff).mul(velvet).mul(lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI));
 
     const H = normalize(L.add(V));
     const lobe = (shift, exp) => {
@@ -79,9 +85,29 @@ export const coatUniforms = {
   sky: uniform(new THREE.Color(0.55, 0.68, 0.85)),
 };
 
-export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
+/**
+ * What the brush has done at coat vertex `index`, in the vertex stage, after skinning. `lie` is the way the hair lies now (his own space),
+ * `turned` the difference from its natural lie in view space, `amount` = (brushed with the lie, standing against it).
+ */
+const napOf = (nap, index) => {
+  const n = nap.read(index), flow = normalize(tangentLocal), across = cross(normalLocal, flow);
+  // it swings round from its natural lie, standing up on the way, so it never passes through nothing
+  const lie = normalize(flow.mul(float(1).sub(n.z).add(n.x.mul(n.z))).add(across.mul(n.y.mul(n.z))).add(normalLocal.mul(n.w.mul(0.45))).add(flow.mul(0.001)));
+  // for the light the strand only swings aside and stands: turning it end over end would leave a bright rim round every stroke
+  const swing = across.mul(n.y.mul(n.z).mul(1.2)).add(normalLocal.mul(n.w.mul(0.3)));
+  const turned = cameraViewMatrix.mul(vec4(modelNormalMatrix.mul(swing), 0)).xyz; // never normalized: nothing turned stays nothing
+  return { lie, turned, amount: vec2(max(n.x, 0).sqrt().mul(n.z), n.w) };
+};
+
+/** Brushed hair changes shade: sleek is paler and warm, lifted is deeper. Broken up fine, as fur takes a brush unevenly. */
+const napShade = (c, amount) => {
+  const p = positionGeometry, grain = mx_noise_float(p.mul(42)).mul(0.4).add(mx_noise_float(p.mul(130)).mul(0.5)).add(mx_noise_float(p.mul(380)).mul(0.25)).add(1);
+  const a = smoothstep(0.04, 1, amount.mul(grain)); // feathered, hair by hair, at the edge of a stroke
+  return mix(c, c.mul(1.42).add(vec3(0.075, 0.056, 0.030)), a.x).mul(mix(vec3(1), vec3(0.58, 0.50, 0.43), a.y));
+};
+
+export function makeCoat(maps, { shell = 0, shells = 1, nap } = {}) {
   const m = new StrandMaterial(0.18, 0.05, 0.22);
-  const flow = attribute('_flow', 'vec3');
   const tint = mix(texture(maps.summer, uv()), texture(maps.winter, uv()), coatUniforms.winter);
   const aux = mix(texture(maps.summerAux, uv()), texture(maps.winterAux, uv()), coatUniforms.winter);
   const p = positionGeometry;
@@ -89,12 +115,16 @@ export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
   const strand = aux.g.sub(0.5);
   const wet = coatUniforms.wet;
   const k = float(shell / shells);
+  const brushed = napOf(nap, int(vertexIndex));
+  const amount = varying(brushed.amount), turned = varying(brushed.turned);
 
   m.colorNode = Fn(() => {
     hairShift.assign(strand.mul(0.45));
     hairGloss.assign(float(mix(aux.r.mul(strand.mul(1.1).add(0.8)).mul(0.62), 2.2, wet)).mul(0.55));
     hairThin.assign(shell ? 0.5 : 0);
-    const c = tint.rgb.mul(strand.mul(mix(0.10, 0.20, near)).add(1)).mul(mix(1, 0.55, wet)).toVar();
+    hairComb.assign(turned);
+    hairGloss.mulAssign(clamp(amount.x.mul(1.3).add(1).sub(amount.y.mul(1.4)), 0.12, 2.4));
+    const c = napShade(tint.rgb.mul(strand.mul(mix(0.10, 0.20, near)).add(1)).mul(mix(1, 0.55, wet)), amount).toVar();
     c.assign(mix(c, vec3(0.42, 0.30, 0.19), coatUniforms.dust.mul(smoothstep(0.75, 0.1, p.y)).mul(0.6)));
     if (shell) c.mulAssign(k.mul(0.22).add(0.86));
     return c;
@@ -103,7 +133,8 @@ export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
 
   if (shell) {
     const len = mix(0.006, 0.013, coatUniforms.winter).mul(aux.b).mul(smoothstep(4.5, 2.2, positionView.z.negate()));
-    m.positionNode = positionLocal.add(normalLocal.mul(len.mul(k)).add(flow.mul(len).mul(k.mul(k)).mul(0.9)));
+    const up = brushed.amount.y.mul(0.8).sub(brushed.amount.x.mul(0.35)).add(1);
+    m.positionNode = positionLocal.add(normalLocal.mul(len.mul(k).mul(up)).add(brushed.lie.mul(len).mul(k.mul(k)).mul(brushed.amount.x.mul(0.6).add(0.9))));
     const cell = p.mul(620);
     const id = hash(dot(floor(cell), vec3(1, 157, 113)));
     const d = fract(cell).sub(0.5).length();
@@ -120,7 +151,7 @@ export function makeHair(maps, sim) {
   const shade = info.x, along = info.y;
   m.side = THREE.DoubleSide;
   if (sim) m.positionNode = onSkin(positionLocal, sim, float(0.0015));
-  m.normalNode = normalize(varying(modelNormalMatrixView(normalLocal)));
+  m.normalNode = normalize(sim ? hairOut(sim) : varying(modelNormalMatrixView(normalLocal)));
   m.colorNode = Fn(() => {
     const cream = vec3(0.80, 0.66, 0.41), flax = vec3(0.52, 0.34, 0.14), pale = vec3(0.92, 0.84, 0.66);
     const v = strand.r.mul(0.65).add(shade.mul(0.35));
@@ -132,9 +163,11 @@ export function makeHair(maps, sim) {
     c.mulAssign(strand.g.mul(0.38).add(0.62)).mulAssign(shade.mul(0.3).add(0.7));
     c.mulAssign(mix(1, 0.6, coatUniforms.wet));
     hairShift.assign(strand.r.sub(0.5).mul(0.35));
-    hairGloss.assign(float(0.9).add(coatUniforms.wet));
+    const combed = sim ? varying(combedAt(sim)) : float(0);
+    hairGloss.assign(float(0.9).add(coatUniforms.wet).add(combed.mul(0.7)));
     hairThin.assign(1);
-    return c;
+    hairComb.assign(vec3(0));
+    return c.mul(combed.mul(0.07).add(1));
   })();
   // far away the strands average out below the cutoff, so coverage is raised with distance to keep the hair full
   const texel = uv().mul(1024), mip = log2(max(max(fwidth(texel.x), fwidth(texel.y)), 1));
@@ -146,6 +179,7 @@ export function makeHair(maps, sim) {
   m.maskShadowNode = positionGeometry.z.lessThan(1.0).or(positionGeometry.x.greaterThan(0.13)); // the forelock is too thin to throw a solid shadow on the star
   m.opacityNode = strand.a.mul(mip.mul(0.32).add(1)).mul(inside);
   m.alphaTest = 0.4;
+  m.alphaToCoverage = true; // soft edges on every hair
   return m;
 }
 
@@ -174,29 +208,50 @@ const onSkin = (p, sim, gap) => {
   return clear(now, ivec2(i.mod(SKIN_WIDTH), i.div(SKIN_WIDTH)), sim.rows, select(id.x.greaterThanEqual(0), 1, 0));
 };
 
+/** How freshly this vertex's part of its lock has been combed, 0..1. */
+const combedAt = (sim) => {
+  const id = attribute('_skin', 'vec2');
+  return select(id.y.greaterThanEqual(0), textureLoad(sim.texture, ivec2(int(max(id.y, 0).add(0.5)), sim.rows * 2 + 1)).w, 0);
+};
+
+/**
+ * The side of a hair that faces the light. The mane can fall to either side of his neck, so it is lit by the way out from the skin
+ * it hangs over now, and a hair is round, so part of what is seen always faces the viewer.
+ */
+const hairOut = (sim) => {
+  const id = attribute('_skin', 'vec2'), eyeward = normalize(eye().sub(positionLocal));
+  const under = textureLoad(sim.texture, ivec2(int(max(id.y, 0).add(0.5)), sim.rows * 2 + 1)).xyz;
+  const own = normalize(normalLocal), known = select(id.y.greaterThanEqual(0), dot(under, under).greaterThan(0.5), false).and(positionGeometry.z.greaterThan(-0.3));
+  const out = select(known, normalize(under.add(own.mul(select(dot(own, under).lessThan(0), -0.35, 0.35)))), own);
+  const t = normalize(tangentLocal), n = out.add(eyeward.mul(0.45));
+  return varying(modelNormalMatrixView(normalize(n.sub(t.mul(dot(n, t).mul(0.8))))));
+};
+
 /** Single hairs of the mane, forelock and tail, as thin ribbons that turn toward the viewer. */
 export function makeStrands(sim) {
   const m = new StrandMaterial(0.45, 0.55, 0.55);
   const info = attribute('_strand', 'vec4');
   const shade = info.x, along = info.y, bright = info.w, left = attribute('tangent', 'vec4').w;
   m.side = THREE.DoubleSide;
-  m.normalNode = normalize(varying(modelNormalMatrixView(normalLocal)));
+  m.normalNode = normalize(hairOut(sim));
   m.positionNode = Fn(() => {
     const half = max(float(0.00042), pixelAt(positionLocal).mul(0.5)).mul(smoothstep(0, 0.35, left).mul(0.85).add(0.15));
     const p = onSkin(positionLocal, sim, bright.mul(0.004).add(0.002));
     return p.add(facing(p, tangentLocal).mul(info.z.mul(half)));
   })();
   m.colorNode = Fn(() => {
-    hairShift.assign(bright.sub(0.5).mul(0.35));
-    hairGloss.assign(float(0.9).add(coatUniforms.wet));
+    const combed = varying(combedAt(sim));
+    hairShift.assign(bright.sub(0.5).mul(float(0.35).sub(combed.mul(0.2)))); // combed hairs shine together
+    hairGloss.assign(float(0.9).add(coatUniforms.wet).add(combed.mul(0.8)));
     hairThin.assign(1);
-    return hairColor(bright.mul(0.65).add(shade.mul(0.35)), shade, along).mul(bright.mul(0.25).add(0.80));
+    hairComb.assign(vec3(0));
+    return hairColor(bright.mul(0.65).add(shade.mul(0.35)), shade, along).mul(bright.mul(0.25).add(0.80)).mul(combed.mul(0.07).add(1));
   })();
   return m;
 }
 
 /** Single short hairs of the coat. Each one takes the color of the skin it grows from. */
-export function makeCoatHairs(maps) {
+export function makeCoatHairs(maps, nap) {
   const m = new StrandMaterial(0.18, 0.12, 0.22);
   const corner = attribute('_corner', 'vec2'), info = attribute('_coat', 'vec2');
   const t = corner.x, r = info.y;
@@ -204,20 +259,25 @@ export function makeCoatHairs(maps) {
   const aux = texture(maps.summerAux, uv());
   m.side = THREE.DoubleSide;
   m.normalNode = normalize(varying(modelNormalMatrixView(normalLocal)).add(positionViewDirection.mul(0.45))); // rim hairs catch light instead of outlining him in black
+  const brushed = napOf(nap, int(attribute('tangent', 'vec4').w.add(0.5))); // the nap of the skin point it grows by
+  const amount = varying(brushed.amount), turned = varying(brushed.turned);
   m.positionNode = Fn(() => {
     const away = eye().sub(positionLocal).length();
     const len = info.x.mul(mix(1, 1.9, coatUniforms.winter)).mul(smoothstep(4.6, 2.6, away));
     const half = max(float(0.00022), pixelAt(positionLocal).mul(0.42)).mul(smoothstep(4.6, 3.6, away)); // closes completely, so no specks remain far away
-    const tip = tangentLocal.mul(0.93).add(normalLocal.mul(r.mul(0.30).add(0.20))).mul(len);
-    return positionLocal.add(tip.mul(t)).add(facing(positionLocal, tangentLocal).mul(corner.y.mul(half)));
+    const rise = max(r.mul(0.30).add(0.20).add(brushed.amount.y.mul(0.55)).sub(brushed.amount.x.mul(0.16)), 0.05);
+    const tip = brushed.lie.mul(0.93).add(normalLocal.mul(rise)).mul(len);
+    return positionLocal.add(tip.mul(t)).add(facing(positionLocal, brushed.lie).mul(corner.y.mul(half)));
   })();
   m.colorNode = Fn(() => {
     hairShift.assign(r.sub(0.5).mul(0.4));
     hairGloss.assign(mix(aux.r.mul(0.5), 2.0, coatUniforms.wet));
     hairThin.assign(0.6);
+    hairComb.assign(turned);
+    hairGloss.mulAssign(clamp(amount.x.mul(0.9).add(1).sub(amount.y.mul(1.3)), 0.12, 2));
     const light = smoothstep(0.35, 0.75, tint.g); // white hairs differ less from each other than gold ones
     const c = tint.rgb.mul(varying(t).mul(0.22).add(0.86)).mul(mix(r.mul(0.44).add(0.80), r.mul(0.16).add(0.95), light)).mul(mix(1, 0.55, coatUniforms.wet));
-    return mix(c, vec3(0.42, 0.30, 0.19), coatUniforms.dust.mul(smoothstep(0.75, 0.1, positionGeometry.y)).mul(0.6));
+    return napShade(mix(c, vec3(0.42, 0.30, 0.19), coatUniforms.dust.mul(smoothstep(0.75, 0.1, positionGeometry.y)).mul(0.6)), amount);
   })();
   m.aoNode = aux.r;
   return m;
@@ -261,3 +321,5 @@ export function makeEye(center) {
 export function makeMouth(kind) {
   return new THREE.MeshStandardNodeMaterial(kind === 'teeth' ? { color: 0xc9b98f, roughness: 0.4 } : { color: 0x5a3f3b, roughness: 0.5 });
 }
+
+export { StrandLightingModel, StrandMaterial, hairShift, hairGloss, hairThin, pixelAt, facing, eye as eyeAt, modelNormalMatrixView }; // for Cuervo's coat

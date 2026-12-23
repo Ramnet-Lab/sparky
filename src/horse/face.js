@@ -173,6 +173,7 @@ export class Face {
     this.clock = 0;
     this.held = [];
     this.tail = { swing: 0, lift: 0 };
+    this.skeleton = skeleton;
     this.jaw2 = bones['DEF-jaw001']; this.jaw2.frame = skeleton.boneInverses[skeleton.bones.indexOf(this.jaw2)];
     const bind = (name) => {
       const bone = bones[name], back = skeleton.boneInverses[skeleton.bones.indexOf(bone)], b = { bone, own: bone.quaternion.clone(), at: bone.position.clone(), size: bone.scale.clone(), axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a) => new THREE.Vector3(...a).transformDirection(back)) };

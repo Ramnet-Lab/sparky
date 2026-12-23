@@ -1,7 +1,8 @@
-/** Keeps Sparky out of walls, fences and trunks. Like a real horse he looks ahead, bends round what he can, and pulls up at what he cannot. */
+/** Keeps Sparky (and Cuervo) out of walls, fences and trunks. Like a real horse he looks ahead, bends round what he can, and pulls up at what he cannot. */
 import { origin } from '../world/space.js';
 
 const NONE = [], CHEST = 0.55; // CHEST: how far it is ahead of his middle
+const NOSE = 1.25, REAR = 0.95, BODY = 0.33; // his length ahead of and behind his middle, and half his width
 const HALF = 0.42; // half his width and a little air
 /** Meters he needs to stop from speed v, with some to spare (his hooves only brake while they bear), and the speed that can be stopped in d. */
 const halt = (v) => 0.45 * v + (v * v) / (1.8 + 0.145 * v);
@@ -9,11 +10,22 @@ const safe = (d) => { const k = 0.81 - 0.145 * d; return (Math.sqrt(k * k + 7.67
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Path {
-  constructor(boxes, trees) { this.boxes = boxes; this.trees = trees; this.trunks = []; this.close = []; }
+  /** half: half the animal's width and a little air. */
+  constructor(boxes, trees, half = HALF) { this.boxes = boxes; this.trees = trees; this.half = half; this.trunks = []; this.close = []; }
+
+  /** Gathers what stands near (x, z): trunks within r, walls and rails within `long`. */
+  around(x, z, r, long = r) {
+    this.trees.blockers(x, z, r, this.trunks);
+    this.close.length = 0;
+    if (Math.hypot(x + origin.x, z + origin.z) < long + 150) for (const b of this.boxes) {
+      const bx = b.x - origin.x, bz = b.z - origin.z;
+      if (Math.abs(bx - x) < long + b.hx + 3 && Math.abs(bz - z) < long + b.hz + 3) this.close.push({ x: bx, z: bz, hx: b.hx, hz: b.hz });
+    }
+  }
 
   /** Meters he can go from (x, z) along a heading before something is in the way, up to `far`. */
   clear(x, z, heading, far, trunks = this.trunks) {
-    const sx = Math.sin(heading), sz = Math.cos(heading);
+    const sx = Math.sin(heading), sz = Math.cos(heading), HALF = this.half;
     let best = far;
     for (const t of trunks) {
       const dx = t.x - x, dz = t.z - z, along = dx * sx + dz * sz, side = Math.abs(dx * sz - dz * sx), r = t.r + HALF;
@@ -37,15 +49,45 @@ export class Path {
     return Math.max(0, best);
   }
 
+  /**
+   * What stands in the way is solid. His whole length, nose to rump, is kept out of trunks, brush, walls and rails: where he would touch,
+   * he is turned and moved aside as a body of his length would be, with his hooves left where they stand. Returns how hard he is stopped, 0..1.
+   */
+  keep(stride) {
+    const p = stride.place, was = (this.free ??= { x: p.x, z: p.z, yaw: stride.yaw, ox: origin.x, oz: origin.z });
+    if (Math.hypot(p.x - was.x - was.ox + origin.x, p.z - was.z - was.oz + origin.z) > 2) Object.assign(was, { x: p.x, z: p.z, yaw: stride.yaw, ox: origin.x, oz: origin.z }); // set down somewhere new
+    let stop = 0, deep = 0;
+    for (let k = 0; k < 6; k++) {
+      deep = 0;
+      const sx = Math.sin(stride.yaw), sz = Math.cos(stride.yaw);
+      const meet = (cx, cz, a, r) => { // a point of his spine `a` ahead of his middle, and the nearest solid point
+        const x = p.x + sx * a - cx, z = p.z + sz * a - cz, d = Math.hypot(x, z), in_ = r - d;
+        if (in_ <= 0) return;
+        deep = Math.max(deep, in_);
+        const nx = d > 1e-4 ? x / d : -sx, nz = d > 1e-4 ? z / d : -sz, arm = a * (sz * nx - sx * nz), l = in_ / (1 + (arm * arm) / 0.55);
+        p.x += nx * l; p.z += nz * l; stride.yaw += Math.max(-0.03, Math.min(0.03, (arm / 0.55) * l));
+        stop = Math.max(stop, -(nx * sx + nz * sz));
+      };
+      for (const t of this.trunks) {
+        const a = Math.max(-REAR, Math.min(NOSE, (t.x - p.x) * sx + (t.z - p.z) * sz));
+        meet(t.x, t.z, a, t.r + (a > 0.8 ? 0.2 : BODY));
+      }
+      for (const b of this.close) for (let i = 0; i <= 6; i++) {
+        const a = -REAR + (NOSE + REAR) * i / 6, x = p.x + sx * a, z = p.z + sz * a;
+        meet(Math.max(b.x - b.hx, Math.min(b.x + b.hx, x)), Math.max(b.z - b.hz, Math.min(b.z + b.hz, z)), a, a > 0.8 ? 0.2 : BODY);
+      }
+      if (deep < 0.002) break;
+    }
+    if (deep > 0.03) { p.x = was.x + was.ox - origin.x; p.z = was.z + was.oz - origin.z; stride.yaw = was.yaw; stop = 1; } // wedged between two: he does not go in
+    else Object.assign(was, { x: p.x, z: p.z, yaw: stride.yaw, ox: origin.x, oz: origin.z });
+    if (stop > 0) { stride.speed *= 1 - 0.9 * stop; stride.turning *= 0.6; }
+    return stop;
+  }
+
   /** Bends a wish to what is possible. Returns [speed, course]. */
   guide(stride, speed, course) {
-    const { x, z } = stride.place, far = 3 + stride.speed * 1.5, long = Math.max(far, halt(stride.speed) + 2), wx = x + origin.x, wz = z + origin.z;
-    this.trees.blockers(x, z, far + 6, this.trunks);
-    this.close.length = 0;
-    if (Math.hypot(wx, wz) < long + 150) for (const b of this.boxes) {
-      const bx = b.x - origin.x, bz = b.z - origin.z;
-      if (Math.abs(bx - x) < long + b.hx + 3 && Math.abs(bz - z) < long + b.hz + 3) this.close.push({ x: bx, z: bz, hx: b.hx, hz: b.hz });
-    }
+    const { x, z } = stride.place, far = 3 + stride.speed * 1.5, long = Math.max(far, halt(stride.speed) + 2);
+    this.around(x, z, far + 6, long);
     if (!speed || course === null || (!this.trunks.length && !this.close.length)) return [speed, course];
     // of the headings near the one asked for, the first that is open
     const open = (h, d, trunks) => Math.max(0, this.clear(x, z, h, d + CHEST, trunks) - CHEST); // from his middle, so a thin rail cannot slip in behind his chest as he turns

@@ -1,5 +1,6 @@
 // Sparky: he walks out of the barn, and then the pasture is his. ?still=hold&w=..  and ?quality= are for checks.
 import * as THREE from 'three/webgpu';
+import { at, keep } from './files.js';
 import { loadSparky } from './horse/load.js';
 import { coatUniforms } from './horse/materials.js';
 import { Stride } from './horse/stride.js';
@@ -23,6 +24,10 @@ import { Dust } from './game/dust.js';
 import { Habits } from './game/habits.js';
 import { Will, wetAt } from './game/will.js';
 import { Brush } from './game/brush.js';
+import { Hand } from './game/hand.js';
+import { Skin } from './horse/skin.js';
+import { loadCuervo } from './dog/load.js';
+import { Cuervo } from './dog/cuervo.js';
 
 const $ = (id) => document.getElementById(id), root = document.documentElement;
 const ask = new URLSearchParams(location.search);
@@ -35,12 +40,14 @@ const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false, force
 await renderer.init();
 const gpu = !!renderer.backend.isWebGPUBackend;
 const TIERS = ['low', 'medium', 'high'];
-const quick = gpu ? await measure(renderer) : Infinity;
-const guess = touch ? (quick < 3.5 && Math.min(screen.width, screen.height) >= 700 ? 'medium' : 'low') : quick < 1.7 ? 'high' : quick < 7 || !gpu ? 'medium' : 'low';
+// phones and tablets start light, so they stay quick and cool; the settings raise it
+const quick = gpu && !touch ? await measure(renderer) : Infinity;
+const guess = touch ? 'low' : quick < 1.7 ? 'high' : quick < 7 || !gpu ? 'medium' : 'low';
 const chosen = ask.get('quality') ?? saved('quality');
 const tier = TIERS.includes(chosen) ? chosen : TIERS.includes(saved('fits')) ? saved('fits') : guess;
-const HORSE = { low: { shells: 4, strands: 0.6, coatHairs: 70000 }, medium: { shells: 6, strands: 1, coatHairs: 200000 }, high: { shells: 8, strands: 1, coatHairs: 420000 } }[tier];
-const SHARP = { low: 1.5, medium: 1.5, high: 2 }[tier];
+const HORSE = { low: { shells: 3, strands: 0.6, coatHairs: touch ? 40000 : 70000, small: '_half' }, medium: { shells: 6, strands: 1, coatHairs: 200000 }, high: { shells: 8, strands: 1, coatHairs: 420000 } }[tier];
+const DOG = { low: { shells: 2, hairs: touch ? 18000 : 30000, light: true }, medium: { shells: 3, hairs: 80000 }, high: { shells: 4, hairs: 160000 } }[tier];
+const SHARP = { low: touch ? 1.3 : 1.5, medium: 1.5, high: 2 }[tier];
 let ratio = ask.has('dpr') ? +ask.get('dpr') : Math.min(devicePixelRatio, SHARP);
 const topRatio = ratio;
 renderer.setPixelRatio(ratio);
@@ -48,7 +55,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.AgXToneMapping;
 $('view').append(renderer.domElement);
 renderer.domElement.setAttribute('role', 'img');
-renderer.domElement.setAttribute('aria-label', 'Sparky, a palomino horse, in a Texas pasture');
+renderer.domElement.setAttribute('aria-label', 'Sparky, a palomino horse, and Cuervo, a boxer, in a Texas pasture');
 
 // ------------------------------------------------------------------ the world
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.08, 20000);
@@ -60,21 +67,23 @@ sky.setHour(HOURS[hour]);
 const terrain = new Terrain({ scene, quality: tier }), trees = new Trees({ scene, renderer, quality: tier }), grass = new Grass({ scene, quality: tier }), pools = new Water({ scene, quality: tier });
 const ground = (x, z) => height(x + origin.x, z + origin.z);
 const START = { x: 0, z: -7.2 };
-const [horse, gaits, barn, , , , index] = await Promise.all([
+const [horse, gaits, barn, , , , index, pup] = await Promise.all([
   loadSparky(HORSE),
-  fetch(`${import.meta.env.BASE_URL}models/gaits.json`).then((r) => r.json()),
+  fetch(at('models/gaits.json')).then((r) => r.json()),
   makeBarn({ quality: tier }),
   sky.ready(), terrain.ready(START.x, START.z), trees.load(),
-  fetch(`${import.meta.env.BASE_URL}models/trace.bin`).then((r) => r.arrayBuffer()).then((b) => new Uint32Array(b)),
+  fetch(at('models/trace.bin')).then((r) => r.arrayBuffer()).then((b) => new Uint32Array(b)),
+  loadCuervo(DOG),
 ]);
-scene.add(barn.group, horse.root);
+scene.add(barn.group, horse.root, pup.root);
 for (const m of Object.values(horse.meshes)) if ('reflectivity' in m.material && !m.material.isMeshStandardMaterial) m.material.reflectivity = 0;
 for (const m of horse.fur) m.material.reflectivity = 0;
 coatUniforms.fill.value = 2.1;
 camera.layers.enable(UNSEEN);
-for (const m of [horse.meshes.coatHairs, ...horse.fur]) m.layers.set(UNSEEN);
+for (const m of [horse.meshes.coatHairs, ...horse.fur, pup.meshes.hairs, ...pup.fur]) m.layers.set(UNSEEN);
 const stride = new Stride(horse, gaits, ground), sound = new Sound(), dust = new Dust(scene), path = new Path(barn.blockers, trees);
 stride.put(START.x, START.z, 0);
+stride.solid = () => { if (opening.go) path.keep(stride); };
 onShift((dx, dz) => { stride.shift(dx, dz); horse.sim.origin.x += dx; horse.sim.origin.z += dz; });
 const input = new Input(renderer.domElement, $('stick')), eye = new Eye(camera, ground), lesson = new Lesson(input);
 eye.blocked = (x, z, h, far) => path.clear(x, z, h, far);
@@ -86,6 +95,10 @@ herd.onHooves = (far, speed) => sound.herd?.(far, speed);
 const habits = new Habits({ stride, face: horse.face, sound, sip: (x, z) => pools.drop(x, z, 0.35) });
 const will = new Will({ stride, habits, herd, clear: (x, z, h, far) => path.clear(x, z, h, far) });
 const brush = new Brush({ scene, camera, horse, index, button: $('brush'), quality: tier });
+const dog = new Cuervo({ dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
+dog.put(-0.5, START.z - 3.4, 0);
+const hand = new Hand({ scene, camera, skin: new Skin(pup.coat, pup.index), quality: tier });
+hand.onStroke = (h) => dog.rub(h);
 brush.onStroke = (b) => { habits.stroke(b); sound.brush?.(clamp(b.speed / 1.2, 0.15, 1)); };
 
 stride.onHoof = (leg) => {
@@ -104,11 +117,14 @@ stride.onHoof = (leg) => {
 // ------------------------------------------------------------------ light and lens
 let post = makePost(renderer, scene, camera, tier);
 const traced = gpu && tier === 'high' && ask.get('rays') !== '0'
-  ? new Traced({ renderer, scene, camera, horse, sky, sun: sky.sun, barn: barn.group, index }) : null;
-const hairs = horse.meshes.coatHairs.geometry.instanceCount;
+  ? new Traced({ renderer, scene, camera, horse, dog: pup, sky, sun: sky.sun, barn: barn.group, index }) : null;
+const hairs = horse.meshes.coatHairs.geometry.instanceCount, fuzz = pup.meshes.hairs.geometry.instanceCount;
 function draw() {
   const near = camera.position.distanceTo(share.horse.value) - 1.2; // from farther off fewer single hairs can be told apart
   horse.meshes.coatHairs.geometry.instanceCount = Math.round(hairs * clamp(2.2 / Math.max(near, 0.1), 0.18, 1));
+  const off = camera.position.distanceTo(dog.place), furry = off < 9;
+  pup.meshes.hairs.geometry.instanceCount = Math.round(fuzz * clamp(1.6 / Math.max(off - 0.4, 0.1), 0.2, 1)); pup.meshes.hairs.visible = furry;
+  for (const m of pup.fur) m.visible = off < 4;
   traced?.update(); post.render(); traced?.after(post.depth); }
 function fit() {
   camera.aspect = innerWidth / innerHeight;
@@ -147,6 +163,7 @@ function go() {
   $('go').textContent = 'Go!';
   $('go').classList.add('on');
   setTimeout(() => $('go').classList.remove('on'), 2300);
+  dog.begin('zoom', 7); // out of the barn like a shot
   quiet = 0;
   if (auto) { will.start(); note('He goes where he likes. Ride any time.', 4200); }
   setTimeout(() => { if (!auto && !brush.held) lesson.start(!saved('rode')); }, 350);
@@ -154,6 +171,7 @@ function go() {
 function toBarn() {
   if (origin.x || origin.z) return location.reload(); // he may be miles out
   stride.put(START.x, START.z, 0);
+  dog.free(); dog.put(-0.5, START.z - 3.4, 0); dog.begin('follow', 1e9);
   horse.sim.reset = true;
   barn.doors.set(0);
   Object.assign(opening, { t: 0, on: true, go: false });
@@ -196,26 +214,54 @@ let auto = saved('auto') === '1', quiet = 0;
 function setAuto(on) {
   auto = on; saved('auto', on ? '1' : null); quiet = 0;
   root.classList.toggle('auto', on); $('auto-button').setAttribute('aria-pressed', on);
-  if (on) { if (opening.go && !brush.held) { lesson.end(false); will.start(); } note('Automatic: he goes where he likes', 2600); } else { will.stop(); note('Automatic off', 1700); }
+  if (on) { if (opening.go && !brush.held) { lesson.end(false); will.start(); } note('Sparky leads: he goes where he likes', 2600); } else { will.stop(); note('You lead', 1700); }
   picks();
 }
 const touched = () => { quiet = 0; };
 for (const n of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup']) addEventListener(n, touched, { passive: true, capture: true });
 function own(dt) { // returns [speed, course] while he is on his own, or null
-  if (input.size || input.looking || brush.held || paused || $('menu').open || lesson.all && lesson.step !== null) quiet = 0; else quiet += dt;
+  if (input.size || input.looking || brush.held || dog.called || hand.active || paused || $('menu').open || lesson.all && lesson.step !== null) quiet = 0; else quiet += dt;
   if (input.size && will.on) { will.stop(); note(`You're riding. Hands off for ${HANDS_OFF} seconds and he goes on by himself.`, 3600); }
-  if (brush.held) will.stop();
+  if (brush.held || dog.called) will.stop();
+  if (input.size && dog.here) dog.free();
   if (auto && !will.on && quiet > HANDS_OFF) { will.start(); lesson.end(false); note('Off he goes', 1700); }
   return will.on ? will.update(dt) : null;
 }
 
 // ------------------------------------------------------------------ the brush: he loves it, and his rump most of all
-const groom = { t: 0, next: 14, rump: 0, from: 0 };
+const groom = { t: 0, next: 14, rump: 0, from: 0, round: 0, near: 0, calm: 0 };
+/** He can be brushed only where a hand can reach him: standing, and close by. */
+const reachable = () => opening.go && !paused && !input.size && stride.speed < 0.3 && !dog.called && camera.position.distanceTo(stride.place) < 8;
+brush.allowed = () => reachable();
+brush.refuse = () => { if (opening.go && !paused) note(dog.called ? 'Send Cuervo to play first' : 'Stop him first, then brush him', 2400); };
+function brushing(dt) { // the brush comes out when he has come to a stand, and is gone the moment he moves off
+  const ok = reachable();
+  if (brush.held && (input.size || stride.speed > 0.7 || paused)) brush.drop();
+  groom.calm = ok || brush.held ? groom.calm + dt : 0;
+  root.classList.toggle('beside', groom.calm > 0.35);
+}
 function grooming(dt) { // returns the way he wants to stand, or null
-  if (!brush.held) { if (groom.t) { groom.t = groom.rump = 0; stride.graze = 0; stride.glance = 0; } return null; }
-  if (!groom.t) { groom.next = 9 + Math.random() * 6; habits.set('none'); lesson.end(false); }
+  brushing(dt);
+  if (!brush.held) { stride.snug = 0; if (groom.t) { groom.t = groom.rump = groom.round = groom.near = 0; stride.graze = 0; stride.glance = 0; } return null; }
+  if (!groom.t) { brush.resetSides(); groom.next = 9 + Math.random() * 6; habits.set('none'); lesson.end(false); }
   groom.t += dt;
   const to = Math.atan2(camera.position.x - stride.place.x, camera.position.z - stride.place.z), off = near(to - stride.yaw);
+  // it feels good: he sidles up to her and leans into the bristles
+  const come = habits.loved && groom.t > 1.8 ? clamp(0.38 * habits.joy ** 0.5 - groom.near, 0, 0.09) * dt * 1.2 : 0;
+  groom.near += come; stride.place.x += Math.sin(to) * come; stride.place.z += Math.cos(to) * come;
+  stride.snug = -0.045 * Math.sin(off) * (habits.loved ? habits.joy ** 0.5 : 0);
+  const { L, R } = brush.sides, most = Math.max(L, R), least = Math.min(L, R);
+  if (!groom.round && most > 9 && least < most * 0.2 && Math.sign(off) === (L > R ? 1 : -1)) { // one side is done and the other has had nothing
+    groom.round = L > R ? 1 : -1; groom.rump = 0;
+    habits.say('nicker'); note('Now the other side', 2600);
+  }
+  if (groom.round) { // he swings his rump past her until the other side is in front of her
+    const left = (near(-groom.round * 1.45 - off) * groom.round + 2 * Math.PI) % (2 * Math.PI); // how far there still is, going round by the tail
+    stride.graze = 0.1; stride.glance = 0.45 * Math.sign(off);
+    if (left > 0.22 && left < 5.6) return stride.yaw - groom.round * Math.min(left, 0.95);
+    groom.round = 0; brush.resetSides(); groom.next = groom.t + 14 + Math.random() * 10;
+    return null;
+  }
   if (groom.rump > 0) {
     groom.rump -= dt;
     if (groom.rump <= 0) groom.next = groom.t + 14 + Math.random() * 12;
@@ -233,7 +279,14 @@ function grooming(dt) { // returns the way he wants to stand, or null
 }
 /** Where the eye goes by itself: close to his face while he eats or drinks, and beside him for brushing. */
 function framing(dt) {
-  const back = camera.aspect < 1 ? 3.15 * clamp(0.72 / camera.aspect, 1, 1.5) : 3.15; // a narrow window needs room for his head and his rump
+  if (dog.here && !brush.held) {
+    const b = dog.body, low = b.pose === 'belly' || b.pose === 'lie', tall = camera.aspect < 1, f = { pitch: low ? 0.42 : 0.10, far: low ? 1.95 : 1.75, up: low ? 0.26 : 0.52, ahead: low ? 0.05 : 0.14, fov: 38, follow: 0 };
+    if (tall) f.far *= 0.92;
+    if (dog.t < 1.6) Object.assign(f, { yaw: meet ??= Math.atan2(camera.position.x - dog.place.x, camera.position.z - dog.place.z), world: true, now: true });
+    return f;
+  }
+  meet = null;
+  const back = (camera.aspect < 1 ? 3.15 * clamp(0.72 / camera.aspect, 1, 1.5) : 3.15) - groom.near; // a narrow window needs room for his head and his rump
   if (brush.held) return groom.t < 1.6 ? { yaw: groom.side ??= stride.yaw + (Math.sin(eye.yaw - stride.yaw) < 0 ? -1 : 1) * 1.45, world: true, now: true, pitch: 0.1, far: back, up: 1.02, ahead: camera.aspect < 1 ? 0.26 : 0.02, fov: 44, follow: 0 } : { pitch: 0.1, far: back, up: 1.02, ahead: camera.aspect < 1 ? 0.26 : 0.02, fov: 44, follow: 0 };
   groom.side = undefined;
   if (eye.view === 'back' || eye.view === 'free' && !will.on || paused) return null;
@@ -244,7 +297,7 @@ function framing(dt) {
   if (will.on && will.doing === 'visit' && stride.speed < 0.4) return { yaw: Math.PI - 0.5, pitch: 0.12, far: 6, up: 1.5, ahead: 0.9, fov: 38, follow: 0 };
   return null;
 }
-let shotSide = null;
+let shotSide = null, meet = null;
 
 // ------------------------------------------------------------------ buttons, keys, settings
 let noteTimer = 0;
@@ -260,11 +313,12 @@ function pick(box, items, current, use) {
   if (had) $(box).querySelector('[aria-pressed=true]')?.focus(); // the choices are drawn anew, so keep the rider's place
 }
 function picks() {
-  pick('pick-lead', [[false, 'You ride'], [true, 'Automatic']], auto, setAuto);
+  pick('pick-lead', [[false, 'You lead'], [true, 'Sparky leads']], auto, setAuto);
   pick('pick-view', Object.entries(VIEWS).map(([k, v]) => [k, v.name]), eye.view, (v) => setView(v, false));
   pick('pick-hour', Object.keys(HOURS).map((k) => [k, k]), hour, (h) => { hour = h; saved('hour', h); sky.setHour(HOURS[h]); picks(); });
   pick('pick-quality', [['auto', 'Automatic'], ['low', 'Light'], ['medium', 'Fine'], ['high', 'Finest']], TIERS.includes(chosen) ? chosen : 'auto', (v) => { saved('quality', v === 'auto' ? null : v); saved('fits', null); location.reload(); });
-  $('tier').textContent = { low: 'Showing Light.', medium: 'Showing Fine.', high: 'Showing Finest.' }[tier];
+  const name = { low: 'Light', medium: 'Fine', high: 'Finest' }[tier];
+  $('tier').textContent = `${TIERS.includes(chosen) ? `You picked ${name}.` : `Automatic uses ${name} on this device.`}${touch ? ' Fine and Finest look better, but warm the phone and use more battery.' : ''}`;
 }
 picks();
 $('view-button').onclick = nextView;
@@ -303,6 +357,7 @@ input.onPad = (b) => {
   }
   if (paused) { if (b === 0) $('photo-save').click(); else if (b === 1 || b === 8 || b === 9) photo(false); return true; }
   if (b === 1 && lesson.step !== null) { lesson.end(); return true; }
+  if (b === 0 && dog.here) return true; // held down, it is a hand on him
   return false;
 };
 input.onUse = (kind) => root.classList.toggle('pad-in-hand', kind === 'pad');
@@ -317,8 +372,50 @@ input.onKey = (e) => {
   else if (code === 'KeyQ') call('whinny');
   else if (code === 'KeyR') setAuto(!auto);
   else if (code === 'KeyB') $('brush').click();
+  else if (code === 'KeyK') whistle();
   else if (code === 'Pat' && opening.go && !paused && !brush.held && stride.speed < 2.5) call(Math.random() < 0.6 ? 'nicker' : 'snort');
 };
+// ------------------------------------------------------------------ Cuervo: whistle for him, and rub him
+function whistle() {
+  if (!opening.go || paused) return;
+  if (dog.called) { dog.free(); $('note').classList.remove('on'); return; }
+  if (brush.held) brush.drop();
+  hand.lift(); dog.call(); tag();
+}
+function tag() { const on = !!dog.called; $('cuervo').classList.toggle('on', on); $('cuervo-word').textContent = on ? 'Go play' : 'Call Cuervo'; }
+$('cuervo').onclick = whistle;
+dog.onNews = (what) => {
+  tag();
+  if (what === 'here') { if (!saved('rubbed')) { saved('rubbed', '1'); note(input.using === 'touch' ? 'Rub him with your finger' : input.using === 'pad' ? 'Hold A and move the right stick to rub him' : 'Hold the button and rub him', 4600); } }
+  else if (what === 'gone') hand.lift();
+  else if (what === 'bark' && stride.speed < 0.3 && !brush.held && !will.on && dog.far < 14) Object.assign(idle, { look: clamp(near(Math.atan2(dog.place.x - stride.place.x, dog.place.z - stride.place.z) - stride.yaw) * 0.8, -1, 1), lookFor: 1.8 });
+};
+/** A finger or the mouse on Cuervo is a hand on him, before it is anything else. */
+let owner = null;
+const petable = () => opening.go && !paused && !brush.held && dog.speed < 0.5 && dog.far < 5;
+input.claim = (e) => {
+  if (e.button || owner !== null || !petable() || !hand.touch(e.clientX, e.clientY, e.pointerType)) return false;
+  owner = e.pointerId; root.classList.add('rubbing');
+  return true;
+};
+const letGo = (e) => { if (e.pointerId === owner) { owner = null; hand.lift(); root.classList.remove('rubbing'); } };
+addEventListener('pointermove', (e) => { if (e.pointerId === owner) hand.move(e.clientX, e.clientY); else if (e.pointerType === 'mouse' && !e.buttons && dog.here && e.target === renderer.domElement && performance.now() - sniffed > 60) { sniffed = performance.now(); root.classList.toggle('over-him', hand.over(e.clientX, e.clientY)); } });
+addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
+addEventListener('blur', () => { if (owner !== null) letGo({ pointerId: owner }); });
+let sniffed = 0;
+const palm = { x: 0, y: 0, on: false };
+/** With a gamepad: hold the bottom button, and the right stick moves the hand over him. */
+function padHand() {
+  if (!(dog.here && input.using === 'pad' && input.pressed(0))) { if (palm.on) { palm.on = false; hand.lift(); } return; }
+  if (!palm.on) { const q = pup.bones.head.getWorldPosition(spot).lerp(dog.place, 0.18).project(camera); palm.x = (q.x * 0.5 + 0.5) * innerWidth; palm.y = (0.5 - q.y * 0.5) * innerHeight; palm.on = hand.touch(palm.x, palm.y, 'pad'); }
+  const k = Math.min(innerWidth, innerHeight) * 0.5;
+  const x = clamp(palm.x + input.look.x * k, 0, innerWidth), y = clamp(palm.y + input.look.y * k * 1.5, 0, innerHeight);
+  // at his edge the hand slides along it, so a stick never loses him
+  for (const [a, b] of [[x, y], [x, palm.y], [palm.x, y]]) if (hand.over(a, b)) { palm.x = a; palm.y = b; break; }
+  input.look.x = input.look.y = 0;
+  if (hand.active) hand.move(palm.x, palm.y); else palm.on = false; // he moved from under it: start again at his head
+}
+
 input.onTap = (x, y) => { // a tap on him is a pat
   if (paused || !opening.go || brush.held) return;
   spot.copy(stride.place); spot.y += 1.05; spot.project(camera);
@@ -360,6 +457,8 @@ function step(dt) {
     const his = own(dt), stand = grooming(dt);
     if (his) [speed, course] = his;
     if (brush.held && !input.size) { speed = 0; course = stand; }
+    if (dog.called && !input.size) { speed = 0; course = null; } // he waits while she sees to the dog
+    if (brush.held && dog.called) dog.free();
   }
   const deep = water(stride.place.x + origin.x, stride.place.z + origin.z);
   if (deep > 0) speed = Math.min(speed, Math.max(1.1, 11 * Math.exp(-deep * 3.6))); // water holds his legs back
@@ -375,6 +474,7 @@ function step(dt) {
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
+  dog.update(dt);
   share.time.value = clock;
   const p = stride.place, breeze = 0.95 + 0.35 * Math.sin(clock * 0.31) + 0.2 * Math.sin(clock * 0.83 + 1);
   share.gust.value = breeze;
@@ -387,18 +487,23 @@ function step(dt) {
   dust.update(dt);
   herd.update(dt, stride);
   brush.update(dt, stride);
+  if (hand.active && !petable()) { owner = null; hand.lift(); root.classList.remove('rubbing'); }
 }
+const seat = { place: dog.place, yaw: 0, speed: 0 };
+const sitter = () => { seat.yaw = dog.body.yaw; return seat; };
 let used = 1;
 function frame(dt) {
   if (!paused) step(dt); else input.read(dt);
+  padHand();
   const p = stride.place, looked = Math.abs(input.look.x) + Math.abs(input.look.y);
-  if (opening.on) openingEye(dt); else { eye.frame = framing(dt); eye.update(dt, stride, input.look, input.zoom, input.looking); }
+  if (opening.on) openingEye(dt); else { eye.frame = framing(dt); eye.update(dt, dog.here && !brush.held ? sitter() : stride, input.look, input.zoom, input.looking); }
+  hand.update(paused ? 0 : dt);
   input.look.x = input.look.y = 0; input.zoom = 1;
   lesson.update(dt, stride, looked);
   if (!paused && recenter(p.x, p.z)) { camera.position.x = eye.camera.position.x; }
   sky.update(paused ? 0 : dt, p.x, p.y, p.z);
   const inside = barn.group.visible && Math.abs(camera.position.x + origin.x) < 6.4 && Math.abs(camera.position.z + origin.z + 10) < 9.6;
-  used += ((inside ? 2.9 : 1) - used) * (1 - Math.exp(-dt * 1.8)); // eyes get used to the dark of the barn
+  used += ((inside ? 2.9 : 1 + 0.75 * trees.shade(p.x, p.y, p.z, share.sun.value)) - used) * (1 - Math.exp(-dt * 1.8)); // eyes get used to the dark of the barn, and to the shade of trees
   renderer.toneMappingExposure = sky.exposure * 1.22 * used;
   terrain.update(p.x, p.z);
   grass.update(p.x, p.z, camera, dt);
@@ -410,7 +515,7 @@ function frame(dt) {
 /** Keeps the picture smooth: sharpness gives way first, and a device that still struggles starts lighter next time. */
 const pulse = { sum: 0, n: 0, slow: 0 };
 function balance(ms) {
-  if (ask.has('dpr') || paused || document.hidden || ms > 250) return;
+  if (ask.has('dpr') || paused || $('menu').open || document.hidden || ms > 250) return;
   pulse.sum += ms;
   if (++pulse.n < 45) return;
   const mean = pulse.sum / pulse.n, floor = Math.max(0.62, topRatio * 0.5);
@@ -422,7 +527,7 @@ function balance(ms) {
 }
 pulse.calm = 0;
 
-window.sparky = { THREE, renderer, scene, camera, horse, stride, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, setAuto, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { THREE, renderer, scene, camera, horse, stride, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, dog, hand, whistle, setAuto, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
 let last = performance.now(), shown = 0;
 // one full round behind the loading page, so nothing is built while she watches
@@ -432,17 +537,20 @@ frame(1 / 240);
 /** The brush and the spray are drawn once out here too, or picking it up would make the first stroke stutter. */
 function rehearse(on) {
   const g = brush.model.group;
+  hand.group.visible = on; if (on) hand.group.position.copy(camera.getWorldDirection(spot)).multiplyScalar(3).add(camera.position);
   g.visible = brush.fluff.mesh.visible = dust.spray.mesh.visible = on;
   if (on) camera.getWorldDirection(g.position).multiplyScalar(3).add(camera.position);
 }
 renderer.setAnimationLoop(async () => {
   const now = performance.now(), ms = now - last;
+  // a phone draws 60 pictures a second at most, even on a 120 Hz screen, and hardly any behind the open settings: that keeps it cool
+  if (touch && ms < ($('menu').open ? 90 : 10.5) && shown > 8) return;
   last = now;
   if (!still) frame(shown < 8 ? 1 / 240 : Math.min(ms / 1000, 0.05));
   if (shown < 6) rehearse(true); else if (shown === 6) rehearse(false);
   draw();
   window.sparky.frames = ++shown;
-  if (shown === 8) { opening.t = 0; root.classList.add('ready'); document.title = 'Sparky'; }
+  if (shown === 8) { opening.t = 0; root.classList.add('ready'); document.title = 'Sparky'; setTimeout(keep, 4000); }
   if (shown > 90) balance(ms);
   if (shoot) {
     shoot = false;

@@ -7,14 +7,16 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 | | Ride | Look | More |
 | --- | --- | --- | --- |
 | Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
-| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, R automatic, P photo, M sound |
-| Gamepad | Left stick | Right stick | Y view, X call, A pat, LB brush, RB automatic, View photo, Menu settings, B back |
+| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, R let him lead, P photo, M sound |
+| Gamepad | Left stick | Right stick | Y view, X call, A pat, B call Cuervo, LB brush, RB let him lead, View photo, Menu settings |
 
 There are four views (behind him, beside him, on his back, free), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
 
-**Automatic** (the horseshoe button) lets him go his own way. He wanders, runs, grazes, wades in for a drink and goes to see the wild horses. Take over whenever you like; he carries on by himself 30 seconds after you let go.
+**Sparky leads** (the horseshoe button) lets him go his own way. He wanders, runs, grazes, wades in for a drink and goes to see the wild horses. Take over whenever you like; he carries on by himself 30 seconds after you let go.
 
-**The brush** works anywhere on him. He likes his rump done best, and turns it to you when he wants it.
+**The brush** works anywhere on him, once he stands close and still. Hair lies the way you brush it, coat, mane and tail. He likes his rump done best, turns it to you when he wants it, and swings around when one side has had enough.
+
+**Cuervo** is the boxer. Whistle and he comes at a run. Rub him with your hand: he leans, tilts his head, and rolls over if you find the right spot. Then he goes back to being a boxer, sniffing about, play bowing and tearing around in circles.
 
 ## How he moves
 
@@ -23,8 +25,8 @@ There is no looped animation sliding over a floor. His body is a mass that only 
 - A planted hoof is a fixed point in the world. His body travels over it, and it lifts when the leg runs out of reach.
 - Legs only push, within the grip a hoof has on dirt. With no hoof down, he falls freely until the next one lands.
 - Elbows, knees, stifles, hocks and fetlocks stop where a real horse's do.
+- Head and neck are weights on a spring, carried by the withers. The loin folds and opens with every gallop stride.
 - Mane, forelock and tail are simulated strands with weight, stiffness and air drag.
-
 - Skin weights are solved against real strides, with a helper bone inside each big joint, so shoulder and flank bend like muscle.
 
 ## The world
@@ -34,9 +36,10 @@ There is no looped animation sliding over a floor. His body is a mass that only 
 - Ponds turn up every so often, with mirrored banks and cattails. He can wade or run through them, and the water slows him down.
 - A band of wild horses grazes somewhere out there. They look up, call back, and run if he comes at them too fast.
 - Every hoofbeat you hear is a hoof landing.
+- Trees, fences, the barn and the other horses are solid.
 - On a fast graphics card the picture is ray traced: soft sun shadows, and light that bounces between him, the barn and the ground. Browsers offer no access to ray-tracing hardware, so the rays are followed in ordinary shader code. Other devices get shadow maps.
 
-The game measures the device and picks a picture quality; you can change it in Settings. It draws with WebGPU and falls back to WebGL 2.
+The game picks a picture quality for the device; you can change it in Settings. Phones and tablets start on the light one, which keeps them cool. After the first visit the files stay on the device, so it opens right away. It draws with WebGPU and falls back to WebGL 2.
 
 ## Run it
 
@@ -47,6 +50,8 @@ npm run dev
 
 Then open http://127.0.0.1:5199.
 
-The finished model is in `public/`. To rebuild it, download [Horse Rigged All Gaits](https://blendswap.com/blend/28627) into `models/` and make a `tmp/` folder, then use Blender 5.2: `tools/extract_base.py` first, `tools/build_sparky.py` second, `python3 tools/pack_textures.py` (needs Pillow) third, and `node tools/make_tracer.mjs` last.
+The finished model is in `public/`. To rebuild it, download [Horse Rigged All Gaits](https://blendswap.com/blend/28627) into `models/` and make a `tmp/` folder, then use Blender 5.2: `tools/extract_base.py` first, `tools/build_sparky.py` second, `python3 tools/pack_textures.py` (needs Pillow) third, `node tools/pack_sparky.mjs` fourth, and `node tools/make_tracer.mjs` last.
+
+Cuervo starts from the boxer sculpt named in the credits, saved as `models/cuervo/boxer.glb`. Run `tools/build_cuervo.py` in Blender, then `node tools/pack_cuervo.mjs` and `python3 tools/pack_cuervo_textures.py`.
 
 The motion checks need the dev server running: `node tools/stressride.mjs 900` changes gait 900 times at random and reports stumbles and hoof slip, and `node tools/legjitter.mjs` reports sudden joint movements.

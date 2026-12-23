@@ -9,10 +9,10 @@ export const SPECIES = [
   { name: 'liveoak', leaf: 'oak', seed: 47, height: 8.6, rx: 5.5, ry: 3.3, cy: 5.1, low: -0.72, fork: 2.1, trunk: 0.4, limbs: 6, sag: 0.6, clumps: 100, cr: 1.05, cards: 15, card: 0.88, block: 0.55 },
   { name: 'cedarelm', leaf: 'elm', seed: 53, height: 11.0, rx: 3.9, ry: 4.3, cy: 6.9, low: -0.85, fork: 2.6, trunk: 0.3, limbs: 5, sag: 0, clumps: 84, cr: 0.85, cards: 14, card: 0.82, block: 0.4 },
   { name: 'postoak', leaf: 'elm', seed: 71, height: 9.8, rx: 4.3, ry: 3.6, cy: 6.3, low: -0.7, fork: 2.2, trunk: 0.34, limbs: 6, sag: 0.3, clumps: 74, cr: 0.95, cards: 15, card: 0.86, block: 0.45 },
-  { name: 'redcedar', leaf: 'cedar', seed: 83, height: 6.6, rx: 1.85, clumps: 120, cr: 0.46, cards: 9, card: 0.74, trunk: 0.19, block: 0.85 },
-  { name: 'redcedar', leaf: 'cedar', seed: 97, height: 5.2, rx: 1.9, clumps: 100, cr: 0.45, cards: 9, card: 0.72, trunk: 0.17, block: 0.85 },
-  { name: 'brush', leaf: 'brush', seed: 101, height: 1.7, rx: 1.45, clumps: 24, cr: 0.38, cards: 10, card: 0.52, trunk: 0.05, block: 0 },
-  { name: 'brush', leaf: 'brush', seed: 113, height: 1.2, rx: 1.1, clumps: 16, cr: 0.34, cards: 10, card: 0.48, trunk: 0.04, block: 0 },
+  { name: 'redcedar', leaf: 'cedar', seed: 83, height: 6.6, rx: 1.85, clumps: 120, cr: 0.46, cards: 9, card: 0.74, trunk: 0.19, block: 1.6 },
+  { name: 'redcedar', leaf: 'cedar', seed: 97, height: 5.2, rx: 1.9, clumps: 100, cr: 0.45, cards: 9, card: 0.72, trunk: 0.17, block: 1.65 },
+  { name: 'brush', leaf: 'brush', seed: 101, height: 1.7, rx: 1.45, clumps: 24, cr: 0.38, cards: 10, card: 0.52, trunk: 0.05, block: 1.25 },
+  { name: 'brush', leaf: 'brush', seed: 113, height: 1.2, rx: 1.1, clumps: 16, cr: 0.34, cards: 10, card: 0.48, trunk: 0.04, block: 0.95 },
 ];
 
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -143,7 +143,7 @@ function plan(s) {
     clumps.push({ c: best, r: s.cr * rand(0.72, 1.18) });
   }
 
-  if (!brush) for (const k of clumps) if (k.c[1] < 2.85) k.c[1] = 2.85 + (k.c[1] - 2.85) * 0.12;
+  if (!brush) for (const k of clumps) { const floor = 2.5 + k.r; if (k.c[1] < floor) k.c[1] = floor + (k.c[1] - floor) * 0.12; } // grazed clean as high as cattle and horses reach
 
   if (brush) {
     for (const k of clumps) {
@@ -180,9 +180,9 @@ function plan(s) {
     const r0 = s.trunk * Math.min(0.72, 0.28 + Math.sqrt(h.own.length / s.clumps));
     const leave = [fork[0], fork[1] - rand(0.05, 0.75), fork[2]];
     const path = curve(upright ? add(fork, [0, -0.25, 0]) : leave, bend, end, 9, 0.12 + 0.1 * s.sag, rand);
-    if (s.leaf === 'oak') for (let i = 4; i < 9; i += 2) clumps.push({ c: add([path[i][0], Math.max(path[i][1], 2.4), path[i][2]], [rand(-0.6, 0.6), rand(0.5, 1.1), rand(-0.6, 0.6)]), r: s.cr * 0.8 });
+    if (s.leaf === 'oak') for (let i = 4; i < 9; i += 2) clumps.push({ c: add([path[i][0], Math.max(path[i][1], 2.9), path[i][2]], [rand(-0.6, 0.6), rand(0.5, 1.1), rand(-0.6, 0.6)]), r: s.cr * 0.8 });
     // nothing heavy sags to where a horse walks: past the trunk the limbs stay over his head
-    for (const q of path) q[1] = Math.max(q[1], Math.min(2.45, 0.7 + Math.hypot(q[0], q[2]) * 0.75));
+    for (const q of path) q[1] = Math.max(q[1], Math.min(2.75, s.fork + Math.hypot(q[0], q[2]) * 1.1));
     limbs.push({ path, r0, r1: 0.05, level: 1 });
     for (const k of h.own) {
       // branch off where the limb is nearest and still below the clump

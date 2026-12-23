@@ -28,6 +28,23 @@ tec_studio: Water_dripping (107112)
 bruno.auzet: horse eating (542122)
 ldezem: horse being brushed while she's eating (223358)
 _stubb: Huff 2 (389631)
+mael46: come_here_whistle (551960)
+randbsoundbites: Dog whistle (844285)
+5deMayo: Happy Dog Barking (690183), Boxer Pitbull growl (690182)
+qubodup: Dog Panting Loop (827433), Dog Panting Loop 2 (841349), Malinois Dog Whining (752093), Short Dog Grunt (829503), Dog Shake Off (827540)
+15GPanskaBokstefflova_Nicola: dog_whining 1 (461527)
+eZZin: Dog groan (683970)
+FOSSarts: large dog grunt 1 (740541)
+SpaceJoe: Sniffing Dog 1 (483039)
+ralph.whitehead: Dog Sniffing (Near Distance) (331449)
+chillaquil: mid size dog sniffing into the floor (849077)
+mpuffenbarger: Large Dog Drinking (562281)
+AKFeniks: Dog Collar Jingling (611827)
+melle_teich: Animal footsteps on dry leaves (628400)
+blukotek: sneezing the dog (424949)
+Dienamyte: small dog sneezing (548465)
+Snapalicious32: DogPet (143921)
+Huglex: StuffedCreatureFur6 (843665)
 
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
 dobroide: 20070918.galloping.horse, https://freesound.org/s/41180/
@@ -46,3 +63,7 @@ YleArkisto: Hevonen syö ruohoa / Horse eating grass in the barnyard, https://fr
 DrinkingWindGames: Horse Graze 1, https://freesound.org/s/577803/
 naturenotesuk: Horse Grazing and Snorting, https://freesound.org/s/819895/
 busabx: frog pond 01, https://freesound.org/s/766945/
+designerschoice: Dog panting (Jasper Panting), https://freesound.org/s/803720/
+TobiasKosmos: DogGrunt, https://freesound.org/s/163282/
+pfranzen: A dog shaking itself out, https://freesound.org/s/635908/
+designerschoice: Dog Lapping Water, https://freesound.org/s/807761/

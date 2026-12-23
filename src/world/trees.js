@@ -12,7 +12,7 @@ const LEVELS = {
   medium: { near: 42, mid: 125, far: 700, thin: 0.2, photo: 160, nearMax: 56, midMax: 320 },
   high: { near: 52, mid: 145, far: 700, thin: 0, photo: 192, nearMax: 80, midMax: 420 },
 };
-const NEAR_BAND = 6, MID_BAND = 14;
+const BANDS = { low: [1, 1.5], medium: [1, 1.5], high: [6, 14] }; // meters over which one kind of tree gives way to the next; short where nothing smooths the grain of the change
 // multiplied over the photographs: live oak deep olive, elm and post oak warmer, cedar nearly black green
 const TINTS = {
   liveoak: { leaf: [0.34, 0.39, 0.34], bark: [0.66, 0.58, 0.5] },
@@ -31,6 +31,7 @@ export class Trees {
     this.scene = scene;
     this.renderer = renderer;
     this.level = LEVELS[quality] ?? LEVELS.medium;
+    [this.nearBand, this.midBand] = BANDS[quality] ?? BANDS.medium;
     this.group = new THREE.Group();
     this.group.name = 'trees';
     this.tiles = new Map();
@@ -82,7 +83,7 @@ export class Trees {
     this.at = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
     this.info = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage);
     for (let i = this.slots - 1; i >= 0; i--) this.free.push({ tx: 0, tz: 0, slot: i, n: 0, data: new Float64Array(PER * FIELDS) });
-    this.range = { mid: uniform(L.mid), band: uniform(MID_BAND), far: uniform(L.far) };
+    this.range = { mid: uniform(L.mid), band: uniform(this.midBand), far: uniform(L.far) };
     const card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0);
     this.far = new THREE.InstancedMesh(card, makeFar(this.sheets, this.variants, this.at, this.info, this.range), count);
     this.far.frustumCulled = false;
@@ -164,6 +165,7 @@ export class Trees {
     if (r < smooth(0.04, 0.75, w) * 0.78) {
       const patch = noise(x / 130 + 5.2, z / 130 - 9.1) + (random(i, j, 6) - 0.5) * 0.55;
       kind = patch < -0.22 ? GROUPS.cedar : patch > 0.24 ? GROUPS.elm : GROUPS.oak;
+      if (kind !== GROUPS.cedar) size = 0.9 + 0.28 * random(i, j, 5); // tall enough to stand under
     } else if (r > 0.995 && barn > 48) { // the lone oaks of open pasture, grown full
       kind = GROUPS.oak; size = 0.95 + 0.3 * random(i, j, 5);
     } else if (r > 0.99 - 0.22 * Math.min(1, w * 5)) {
@@ -238,7 +240,7 @@ export class Trees {
         if (far >= L.mid) continue;
         // well behind the eye only the close ones stay, for their shadows
         if (far > 45 && dx * fx + dz * fz < -12) continue;
-        const v = V[d[o + 3]], toMid = smooth(L.near - NEAR_BAND, L.near, far), toFar = smooth(L.mid - MID_BAND, L.mid, far);
+        const v = V[d[o + 3]], toMid = smooth(L.near - this.nearBand, L.near, far), toFar = smooth(L.mid - this.midBand, L.mid, far);
         if (toMid < 1) this.put(v.near, x, d[o + 1], z, d[o + 4], d[o + 5], toMid, 1.01);
         if (toMid > 0) this.put(v.mid, x, d[o + 1], z, d[o + 4], d[o + 5], toFar, toMid < 1 ? toMid : 1.01);
       }
@@ -286,6 +288,30 @@ export class Trees {
     }
     out.length = n;
     return out;
+  }
+
+  /** How much of the ground around a scene point lies in the shade of crowns, 0 to 1. `sun` points at the sun. */
+  shade(x, y, z, sun) {
+    const pad = Math.min(40, 11 / Math.max(0.1, sun.y)), wx = x + origin.x, wz = z + origin.z;
+    let dark = 0; // one bit for each of five spots: under him and 2.5 m to each side
+    for (let tz = Math.floor((wz - pad) / TILE); tz <= Math.floor((wz + pad) / TILE); tz++) for (let tx = Math.floor((wx - pad) / TILE); tx <= Math.floor((wx + pad) / TILE); tx++) {
+      const t = this.tiles.get(key(tx, tz));
+      if (!t) continue;
+      const d = t.data;
+      for (let i = 0; i < t.n; i++) {
+        const o = i * FIELDS, { height: tall, rx, ry = tall * 0.5, cy = tall * 0.5 } = this.variants[d[o + 3]].spec, size = d[o + 5];
+        if (tall < 3) continue;
+        const a = rx * size, b = ry * size, ux = sun.x / a, uy = sun.y / b, uz = sun.z / a, uu = ux * ux + uy * uy + uz * uz;
+        for (let k = 0; k < 5; k++) { // does the line to the sun cross this crown?
+          const px = (wx + (k === 1 ? 2.5 : k === 2 ? -2.5 : 0) - d[o]) / a, pz = (wz + (k === 3 ? 2.5 : k === 4 ? -2.5 : 0) - d[o + 2]) / a, py = (y + 1 - d[o + 1] - cy * size) / b;
+          const along = Math.max(0, -(px * ux + py * uy + pz * uz) / uu), qx = px + ux * along, qy = py + uy * along, qz = pz + uz * along;
+          if (qx * qx + qy * qy + qz * qz < 0.9) dark |= 1 << k;
+        }
+      }
+    }
+    let n = 0;
+    for (; dark; dark &= dark - 1) n++;
+    return n / 5;
   }
 
   dispose() {

@@ -50,6 +50,7 @@ export class Input {
 
   down(e) {
     if (e.pointerType === 'touch') this.use('touch');
+    if (this.claim?.(e)) return;
     const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: e.timeStamp, far: 0, steer: false };
     if (e.pointerType === 'touch' && this.enabled && !this.thumb && e.clientX < innerWidth * 0.5) {
       p.steer = true;
@@ -90,6 +91,9 @@ export class Input {
 
   release() { this.thumb = null; this.stick.classList.remove('on'); }
 
+  /** Is this gamepad button down? */
+  pressed(i) { for (const k in this.pads) if (this.pads[k] && k.endsWith(`:${i}`)) return true; return false; }
+
   /** Call once a frame. */
   read(dt) {
     let x = 0, y = 0, size = 0;
@@ -114,7 +118,7 @@ export class Input {
       if (cut(rx) || cut(ry)) { this.use('pad'); this.look.x += cut(rx) * dt * 2.4; this.look.y += cut(ry) * dt * 1.6; }
       pad.buttons.forEach((b, i) => {
         const key = `${pad.index}:${i}`;
-        if (b.pressed && !this.pads[key]) { this.brand = /054c|sony|dualsense|dualshock|playstation/i.test(pad.id) ? '\u25cb' : 'B'; this.use('pad'); if (!this.onPad?.(i)) this.onKey?.({ code: { 0: 'Pat', 2: 'KeyQ', 3: 'KeyC', 4: 'KeyB', 5: 'KeyR', 8: 'KeyP', 9: 'Escape' }[i] }); }
+        if (b.pressed && !this.pads[key]) { this.brand = /054c|sony|dualsense|dualshock|playstation/i.test(pad.id) ? '\u25cb' : 'B'; this.use('pad'); if (!this.onPad?.(i)) this.onKey?.({ code: { 0: 'Pat', 2: 'KeyQ', 3: 'KeyC', 1: 'KeyK', 4: 'KeyB', 5: 'KeyR', 8: 'KeyP', 9: 'Escape' }[i] }); }
         this.pads[key] = b.pressed;
       });
     }

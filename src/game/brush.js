@@ -256,15 +256,24 @@ export function partOf({ x, y, z }) {
 }
 
 // ------------------------------------------------------------------ in the hand
-const o = V(), dir = V(), X = V(), Y = V(), Z = V(), move = V(), was = V(), probe = V(), down = V(), spot = V(), aim = V(), loose = V();
+const combAt = V(), combV = V(), restN = V(), o = V(), dir = V(), X = V(), Y = V(), Z = V(), move = V(), was = V(), probe = V(), down = V(), spot = V(), aim = V(), loose = V();
 const basis = new THREE.Matrix4(), turn = new THREE.Quaternion(), face = new THREE.Quaternion();
 const ease = (dt, rate) => 1 - Math.exp(-dt * rate);
 
-/** The brush in the game. take() picks it up with a pointer, drop() sends it home; onStroke gets { rest, point, speed, part } (reused, copy to keep). */
+/**
+ * The brush in the game. take() picks it up with a pointer, drop() sends it home; onStroke gets { rest, point, speed, part, along, hair }
+ * (reused, copy to keep). along: -1 against the lie .. 1 with it. sides: seconds of stroking on his left (+x resting) and right.
+ */
 export class Brush {
   constructor({ scene, camera, horse, index, button, quality = 'high' }) {
     this.camera = camera; this.button = button;
     this.skin = new Skin(horse.meshes.coat, index);
+    this.nap = horse.nap; this.sim = horse.sim;
+    this.sides = { L: 0, R: 0 };
+    this.hairSpot = { point: V(), normal: V(), rest: V(), far: 0, tri: -1, u: 0, v: 0 };
+    this.hair = null; this.along = 0; // the lock under it, and how the last stroke went
+    this.anchor = V(); this.anchored = false; this.px = 0; this.py = 0; this.movedAt = -1;
+    this.was = V(); this.wasHair = false;
     this.model = brushModel(quality);
     this.model.group.visible = false;
     scene.add(this.model.group);
@@ -277,7 +286,7 @@ export class Brush {
     this.heights = new Float32Array(NX * NZ); this.bend = { x: 0, z: 0 }; this.vel = V(); this.long = V(); this.skinQ = new THREE.Quaternion(); this.skinAt = V(); this.slope = [0, 0];
     this.touch = 0; this.offset = 0.028; this.last = { tri: -1, u: 0, v: 0 }; this.clock = 0; this.sent = 0; this.bits = 0;
     this.speed = 0; this.part = null; this.found = null; // what it is on right now
-    this.stroke = { rest: V(), point: V(), speed: 0, part: 'side' };
+    this.stroke = { rest: V(), point: V(), speed: 0, part: 'side', along: 0, hair: false };
     button.style.touchAction = 'none';
     onShift((dx, dz) => { for (const v of [this.pos, this.from, this.skinAt]) { v.x += dx; v.z += dz; } });
     this.listen();
@@ -298,7 +307,34 @@ export class Brush {
     return mesh;
   }
 
+  resetSides() { this.sides.L = this.sides.R = 0; }
+
+  /** Smooths away a share of what has been brushed, 0..1. */
+  settle(amount) { this.nap.settle(amount); this.sim.settle(amount); }
+
+  /**
+   * What the line of sight meets: his skin, or hair in front of it or beside him (the hanging tail). Sets this.hair to the lock
+   * the bristles are in, if any.
+   */
+  meet() {
+    const skin = this.skin.ray(o, dir), sim = this.sim;
+    const lock = sim.under(o, dir, 0.045);
+    if (lock && (!skin || lock.far < skin.far - (this.wasHair ? 0.035 : 0.06))) {
+      const h = this.hairSpot;
+      h.far = lock.far; h.point.copy(dir).multiplyScalar(lock.far).add(o); h.normal.copy(dir).negate();
+      h.rest.copy(lock.chain.bind[lock.i]);
+      this.hair = lock;
+      return h;
+    }
+    this.hair = skin && sim.at(skin.point, 0.07);
+    return skin;
+  }
+
   get held() { return this.state === 'drag' || this.state === 'kept'; }
+
+  /** Set by the game: whether he stands close enough and still enough, and what to say when he does not. */
+  allowed() { return true; }
+  refuse() {}
 
   listen() {
     const b = this.button;
@@ -306,12 +342,14 @@ export class Brush {
       if (e.button !== 0) return;
       e.preventDefault();
       if (this.state === 'kept') return this.drop();
+      if (!this.allowed()) return;
       this.kind = e.pointerType;
       this.take(e.pointerId, e.clientX, e.clientY);
     });
     b.addEventListener('click', (e) => { // only the keyboard: pointers are handled above
       if (e.detail) return;
       if (this.held) return this.drop();
+      if (!this.allowed()) return this.refuse();
       this.kind = 'mouse';
       this.take(null, innerWidth / 2, innerHeight / 2);
       this.state = 'kept';
@@ -369,7 +407,7 @@ export class Brush {
 
   over(x, y) {
     this.skin.pose(); this.sight(x, y);
-    return this.skin.ray(o, dir) !== null;
+    return this.meet() !== null;
   }
 
   /** How far from the eye it floats when it is not on him: in front of him, never through him. */
@@ -382,7 +420,7 @@ export class Brush {
     this.state = 'drag';
     this.owner = pointerId;
     this.x = this.x0 = x; this.y = this.y0 = y; this.far = 0; this.overUI = false;
-    this.touch = 0; this.last.tri = -1; this.vel.set(0, 0, 0); this.long.set(0, 0, 0); this.slope[0] = this.slope[1] = 0; this.bend.x = this.bend.z = 0;
+    this.touch = 0; this.last.tri = -1; this.anchored = this.wasHair = false; this.movedAt = -1; this.px = x; this.py = y; this.vel.set(0, 0, 0); this.long.set(0, 0, 0); this.slope[0] = this.slope[1] = 0; this.bend.x = this.bend.z = 0;
     this.sight(x, y);
     this.pos.copy(dir).multiplyScalar(this.reach()).add(o);
     this.quat.copy(this.facing());
@@ -411,10 +449,13 @@ export class Brush {
   /** Lays it on the spot the ray found: turns it to the surface and across the stroke, and feels the skin under it. */
   lie(dt, hit) {
     const skin = this.skin, fresh = this.touch < 0.05;
-    this.part = partOf(hit.rest);
+    const lock = this.hair;
+    this.part = !lock ? partOf(hit.rest) : lock.chain.kind === 'mane' ? 'mane' : lock.chain.kind === 'fore' ? 'face' : 'rump';
     // how far the skin has slid under the bristles since the last frame, whether he moved or the pointer did
     move.set(0, 0, 0);
-    if (this.last.tri >= 0) move.subVectors(hit.point, skin.where(this.last.tri, this.last.u, this.last.v, was));
+    if (hit.tri >= 0 && this.last.tri >= 0) move.subVectors(hit.point, skin.where(this.last.tri, this.last.u, this.last.v, was));
+    else if (hit.tri < 0 && this.wasHair) move.subVectors(hit.point, this.was);
+    this.was.copy(hit.point); this.wasHair = hit.tri < 0;
     if (move.lengthSq() > 0.0625) move.set(0, 0, 0); // a jump from one part of him to another is not a stroke
     this.last.tri = hit.tri; this.last.u = hit.u; this.last.v = hit.v;
     this.vel.lerp(move.multiplyScalar(1 / Math.max(dt, 0.001)), ease(dt, 14));
@@ -464,6 +505,7 @@ export class Brush {
   /** `stride`: his Stride, for the way he is going. Call after he and the eye have moved. */
   update(dt, stride) {
     this.clock += dt;
+    this.nap.update(dt);
     this.fluff.update(dt);
     if (this.state === 'home' || !(dt > 0)) return;
     const g = this.model.group, cam = this.camera;
@@ -473,12 +515,12 @@ export class Brush {
     loose.copy(dir).multiplyScalar(this.reach()).add(o);
     const onPage = !this.overUI && this.x >= 0 && this.y >= 0 && this.x <= innerWidth && this.y <= innerHeight;
     let hit = null;
-    if (onPage) { this.skin.pose(); hit = this.skin.ray(o, dir); }
+    if (onPage) { this.skin.pose(); hit = this.meet(); }
     this.found = hit;
     const far = hit ? hit.far : loose.distanceTo(o);
     this.size = lerp(this.size, hit ? clamp(far / 3.5, 1, 1.5) : 1, ease(dt, 14)); // a shade bigger far off, or it is lost on him
     if (hit) this.lie(dt, hit);
-    else { this.last.tri = -1; this.speed = 0; this.part = null; this.vel.multiplyScalar(Math.exp(-dt * 10)); }
+    else { this.last.tri = -1; this.wasHair = false; this.hair = null; this.speed = 0; this.part = null; this.vel.multiplyScalar(Math.exp(-dt * 10)); }
     this.touch += ((hit ? 1 : 0) - this.touch) * ease(dt, hit ? 22 : 12);
     if (this.touch < 0.01) this.touch = 0;
 
@@ -496,15 +538,43 @@ export class Brush {
     this.bristles(k);
 
     const live = this.kind === 'mouse' || this.owner !== null; // a lifted finger rests it, it does not brush
+    if (Math.abs(this.x - this.px) + Math.abs(this.y - this.py) > 0.5) { this.movedAt = this.clock; this.px = this.x; this.py = this.y; }
+    // only the pointer's own travel brushes him: walking or breathing under a resting brush does not
+    const brushing = !!hit && live && k > 0.6 && this.clock - this.movedAt < 0.12;
+    this.groom(dt, brushing ? hit : null);
     if (hit && live && k > 0.6 && this.speed > 0.08 && this.clock - this.sent >= 0.05) {
       this.sent = this.clock;
       const out = this.stroke;
-      out.rest.copy(hit.rest); out.point.copy(hit.point); out.speed = this.speed; out.part = this.part;
+      out.rest.copy(hit.rest); out.point.copy(hit.point); out.speed = this.speed; out.part = this.part; out.along = this.along; out.hair = !!this.hair;
       const carry = stride.velocity;
       this.fluff.lift(hit.point, hit.normal, carry, false);
       if (++this.bits % 3) this.fluff.lift(hit.point, hit.normal, carry, true);
       this.onStroke?.(out);
     }
+  }
+
+  /** Lays the nap of the coat the way of the stroke, combs any hair in the bristles, and counts which side got it. */
+  groom(dt, hit) {
+    if (!hit) { this.anchored = false; return; }
+    const lock = this.hair;
+    if (this.speed > 0.08) {
+      if (hit.rest.x > 0.03) this.sides.L += dt; else if (hit.rest.x < -0.03) this.sides.R += dt;
+    }
+    if (lock) {
+      combV.copy(this.vel).addScaledVector(hit.normal, -this.vel.dot(hit.normal));
+      this.sim.comb(combAt.copy(hit.point).addScaledVector(hit.normal, hit.tri < 0 ? 0 : 0.015), combV, this.long, A * 0.8 * this.size);
+      const c = lock.chain, i = lock.i;
+      combAt.subVectors(c.p[i], c.p[i - 1]);
+      const l = combAt.length() * combV.length();
+      if (l > 1e-6) this.along = clamp(combAt.dot(combV) / l, -1, 1);
+    }
+    if (hit.tri < 0) { this.anchored = false; return; }
+    if (!this.anchored || this.anchor.distanceToSquared(hit.rest) > 0.04) { this.anchor.copy(hit.rest); this.anchored = true; return; }
+    if (this.anchor.distanceToSquared(hit.rest) < 0.000064) return;
+    this.skin.where(hit.tri, hit.u, hit.v, restN, this.skin.normals).normalize();
+    const along = this.nap.paint(this.anchor, hit.rest, restN, B * 1.15 * this.size, A * 0.8 * this.size);
+    if (!lock) this.along = clamp(along, -1, 1);
+    this.anchor.copy(hit.rest);
   }
 
   /** Bristles and the soft shadow, from the felt skin brought down to where the brush now sits. */

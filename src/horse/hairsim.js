@@ -17,14 +17,21 @@ const KIND = {
 };
 const STEP = 1 / 240, G = 9.81, REACH = 0.055, GRIP = 45, COHESION = 40;
 const BULK = 90; // how firmly crossing locks keep each other apart (1/s2)
-const FOLLICLE = 40; // a root holds its angle this much harder than the hair bends
+const FOLLICLE = { mane: 900, fore: 40, tail: 40 }; // a root holds its angle this much harder than the hair bends
+const GRAB = 38; // how firmly the bristles carry the hair they pass through (1/s)
+const COMB = 0.062; // how far from the bristles a weight is still caught (m)
+const LAY = { mane: 1.15, fore: 0.8, tail: 0.22 }; // how hard combed hair leans the way it was brushed, in gravities. A tail is long and heavy and hangs again
+const KEEP = 100, FADE = 70; // seconds combed hair stays put, then how long it takes to let go
 const EDDY = 0.45; // how much the wind swirls behind him, as a share of its speed
+const LEE = { mane: 0.22, fore: 0.35, tail: 0.8 }; // how much of the breeze reaches hair that lies against him: most of it goes round his neck
+const SIDE = 7; // his mane has always lain on one side, and hair thrown over the crest is drawn back there by its own set (m/s2)
 const SHELTER = 0.6; // the air next to his neck and rump is half dragged along with him
 export const SKIN_WIDTH = 256;
 const v = new THREE.Vector3(), w = new THREE.Vector3(), pq = new THREE.Quaternion();
 const r0 = new THREE.Vector3(), r1 = new THREE.Vector3();
-const m = new THREE.Matrix4(), blend = new THREE.Matrix4(), home = new THREE.Matrix4(), air = new THREE.Vector3(), gustAt = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion();
+const m = new THREE.Matrix4(), blend = new THREE.Matrix4(), home = new THREE.Matrix4(), across = new THREE.Vector3(), gustAt = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion();
 
+const BOX = 0.05; // m
 export class HairSim {
   constructor(root, skin) {
     this.root = root;
@@ -34,6 +41,9 @@ export class HairSim {
     this.moved = new THREE.Vector3(); // his velocity over the last frame
     this.origin = new THREE.Vector3();
     this.chains = [];
+    this.brush = { left: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), axis: new THREE.Vector3(), half: 0.07 };
+    this.found = { chain: null, i: 0, far: 0 };
+    this.combed = 0; // locks still holding a set
     const found = new Map();
     root.traverse((o) => {
       const id = o.isBone && /^(mane|fore|tail)(\d\d)(\d)$/.exec(o.name);
@@ -54,6 +64,12 @@ export class HairSim {
       c.start = new THREE.Vector3(); // the root and the way it grows, right now
       c.grow = new THREE.Vector3();
       c.touch = Array.from({ length: n + 1 }, () => ({ ids: new Int32Array(24), count: 0, normal: new THREE.Vector3(), slide: new THREE.Vector3(), level: 0, on: false }));
+      c.blend = new THREE.Matrix4(); // the root's own skin, for keeping a set in his space
+      c.lay = new THREE.Vector3(); // the way the lock was combed, up to length 1
+      c.push = new THREE.Vector3(); // and how that pulls on it right now
+      c.hold = 0; // how freshly, 0..1
+      c.glow = 0;
+      c.age = 0;
       this.chains.push(c);
     }
     this.sample();
@@ -99,7 +115,7 @@ export class HairSim {
       if (!((z > 0.25 && y > 0.9) || (z < -0.1 && y > 0.12))) continue;
       const top = names[si.getX(i)];
       if (/ear|tail/i.test(top)) continue;
-      const s = 0.026, k = `${Math.round(x / s)},${Math.round(y / s)},${Math.round(z / s)}`;
+      const s = 0.026, k = ((Math.round(x / s) + 512) * 1024 + Math.round(y / s) + 512) * 1024 + Math.round(z / s) + 512;
       if (!cells.has(k)) cells.set(k, i);
     }
     const ids = [...cells.values()], c = ids.length;
@@ -114,18 +130,13 @@ export class HairSim {
       this.bw.set([sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i)], k * 4);
     });
     this.mats = this.skin.skeleton.bones.map(() => new Float32Array(16));
-    this.grid = new Map();
-    for (let i = 0; i < c; i++) {
-      const k = this.cell(this.sp[i * 3], this.sp[i * 3 + 1], this.sp[i * 3 + 2]).join();
-      if (!this.grid.has(k)) this.grid.set(k, []);
-      this.grid.get(k).push(i);
-    }
+    this.sort();
     this.near = Array.from({ length: c }, (_, i) => { // the patch around every skin point
-      const [x, y, z] = this.cell(this.sp[i * 3], this.sp[i * 3 + 1], this.sp[i * 3 + 2]), list = [];
-      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (let d = -2; d <= 2; d++) for (const j of this.grid.get(`${x + a},${y + b},${z + d}`) ?? []) {
-        const e = (this.sp[j * 3] - this.sp[i * 3]) ** 2 + (this.sp[j * 3 + 1] - this.sp[i * 3 + 1]) ** 2 + (this.sp[j * 3 + 2] - this.sp[i * 3 + 2]) ** 2;
+      const list = [], x = this.sp[i * 3], y = this.sp[i * 3 + 1], z = this.sp[i * 3 + 2];
+      this.around(x, y, z, 2, (j) => {
+        const e = (this.sp[j * 3] - x) ** 2 + (this.sp[j * 3 + 1] - y) ** 2 + (this.sp[j * 3 + 2] - z) ** 2;
         if (e < 0.065 ** 2 && this.sn[j * 3] * this.sn[i * 3] + this.sn[j * 3 + 1] * this.sn[i * 3 + 1] + this.sn[j * 3 + 2] * this.sn[i * 3 + 2] > -0.2) list.push([e, j]);
-      }
+      });
       return Int32Array.from(list.sort((p, q) => p[0] - q[0]).slice(0, 20).map((o) => o[1]));
     });
     // the posed skin points, readable from the hair shaders: one row of positions, one of normals, folded to fit; then the skin under each weight, the same way
@@ -135,17 +146,46 @@ export class HairSim {
     this.texture.needsUpdate = true;
   }
 
-  cell(x, y, z) { return [Math.floor(x / 0.05), Math.floor(y / 0.05), Math.floor(z / 0.05)]; }
+  /** Files the resting skin points by 5 cm boxes: `from` says where each box starts in `filed`. */
+  sort() {
+    const { sp, count } = this, lo = [9, 9, 9], hi = [-9, -9, -9];
+    for (let i = 0; i < count * 3; i++) { const v = Math.floor(sp[i] / BOX), a = i % 3; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    this.lo = lo; this.size = hi.map((h, a) => h - lo[a] + 1);
+    const [, ny, nz] = this.size, from = this.from = new Int32Array(this.size[0] * ny * nz + 1), box = new Int32Array(count);
+    for (let i = 0; i < count; i++) {
+      box[i] = ((Math.floor(sp[i * 3] / BOX) - lo[0]) * ny + Math.floor(sp[i * 3 + 1] / BOX) - lo[1]) * nz + Math.floor(sp[i * 3 + 2] / BOX) - lo[2];
+      from[box[i] + 1]++;
+    }
+    for (let i = 1; i < from.length; i++) from[i] += from[i - 1];
+    const next = from.slice(), filed = this.filed = new Int32Array(count);
+    for (let i = 0; i < count; i++) filed[next[box[i]]++] = i;
+  }
+
+  /** Every resting skin point in the boxes up to `r` away. */
+  around(x, y, z, r, each) {
+    const { lo, size: [nx, ny, nz], from, filed } = this, a = Math.floor(x / BOX) - lo[0], b = Math.floor(y / BOX) - lo[1], c = Math.floor(z / BOX) - lo[2];
+    const c0 = Math.max(0, c - r), c1 = Math.min(nz - 1, c + r);
+    if (c0 > c1) return;
+    for (let i = Math.max(0, a - r); i <= Math.min(nx - 1, a + r); i++) for (let j = Math.max(0, b - r); j <= Math.min(ny - 1, b + r); j++) {
+      const row = (i * ny + j) * nz;
+      for (let q = from[row + c0], e = from[row + c1 + 1]; q < e; q++) each(filed[q]);
+    }
+  }
 
   /** Closest resting skin point within reach, or -1. */
   restNearest(x, y, z) {
-    const [a, b, c] = this.cell(x, y, z), { sp } = this;
+    const { lo, size: [nx, ny, nz], from, filed, sp } = this, a = Math.floor(x / BOX) - lo[0], b = Math.floor(y / BOX) - lo[1], c = Math.floor(z / BOX) - lo[2];
     let best = 0.12 ** 2, id = -1;
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) {
-      for (const s of this.grid.get(`${a + i},${b + j},${c + k}`) ?? []) {
-        const d = (sp[s * 3] - x) ** 2 + (sp[s * 3 + 1] - y) ** 2 + (sp[s * 3 + 2] - z) ** 2;
-        if (d < best) { best = d; id = s; }
+    for (let r = 1; r <= 2; r++) { // the boxes next to it first; farther ones only when they could hold a closer point
+      const c0 = Math.max(0, c - r), c1 = Math.min(nz - 1, c + r);
+      if (c0 <= c1) for (let i = Math.max(0, a - r); i <= Math.min(nx - 1, a + r); i++) for (let j = Math.max(0, b - r); j <= Math.min(ny - 1, b + r); j++) {
+        const row = (i * ny + j) * nz;
+        for (let q = from[row + c0], e = from[row + c1 + 1]; q < e; q++) {
+          const s = filed[q], d = (sp[s * 3] - x) ** 2 + (sp[s * 3 + 1] - y) ** 2 + (sp[s * 3 + 2] - z) ** 2;
+          if (d < best) { best = d; id = s; }
+        }
       }
+      if (best <= BOX * BOX) break;
     }
     return id;
   }
@@ -154,18 +194,20 @@ export class HairSim {
   attach(geometry, layer, bones) {
     const P = geometry.getAttribute('position'), id = new Float32Array(P.count * 2), { sp, sn } = this;
     const SI = geometry.getAttribute('skinIndex'), owner = bones.map((b) => this.chains.find((c) => c.bones.includes(b)));
+    let lx = NaN, ly = NaN, lz = NaN, s = -1;
     for (let i = 0; i < P.count; i++) {
-      const s = this.restNearest(P.getX(i), P.getY(i), P.getZ(i)), j = s * 3;
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+      if (x !== lx || y !== ly || z !== lz) { s = this.restNearest(x, y, z); lx = x; ly = y; lz = z; } // (the two edges of a strand start from one place)
+      const j = s * 3, c = owner[SI.getX(i)];
       id[i * 2] = s;
       id[i * 2 + 1] = -1;
-      const c = owner[SI.getX(i)];
       if (c) { // and the weight of its lock that lies closest
         let best = 9;
-        c.bind.forEach((o, k) => { const d = k ? (o.x - P.getX(i)) ** 2 + (o.y - P.getY(i)) ** 2 + (o.z - P.getZ(i)) ** 2 : 9; if (d < best) { best = d; id[i * 2 + 1] = c.first + k; } });
+        for (let k = 1; k < c.bind.length; k++) { const o = c.bind[k], d = (o.x - x) ** 2 + (o.y - y) ** 2 + (o.z - z) ** 2; if (d < best) { best = d; id[i * 2 + 1] = c.first + k; } }
       }
       if (s < 0) continue;
-      const d = (P.getX(i) - sp[j]) * sn[j] + (P.getY(i) - sp[j + 1]) * sn[j + 1] + (P.getZ(i) - sp[j + 2]) * sn[j + 2], up = layer(i) - d;
-      if (up > 0) P.setXYZ(i, P.getX(i) + sn[j] * up, P.getY(i) + sn[j + 1] * up, P.getZ(i) + sn[j + 2] * up);
+      const d = (x - sp[j]) * sn[j] + (y - sp[j + 1]) * sn[j + 1] + (z - sp[j + 2]) * sn[j + 2], up = layer(i) - d;
+      if (up > 0) P.setXYZ(i, x + sn[j] * up, y + sn[j + 1] * up, z + sn[j + 2] * up);
     }
     geometry.setAttribute('_skin', new THREE.BufferAttribute(id, 2));
   }
@@ -268,6 +310,7 @@ export class HairSim {
       blend.elements.fill(0);
       for (const [b, k] of c.on) for (let i = 0; i < 16; i++) blend.elements[i] += k * this.mats[b][i];
       blend.premultiply(S);
+      c.blend.copy(blend);
       for (let i = 0; i < c.p.length; i++) {
         c.a[i].copy(c.b[i]);
         c.b[i].copy(c.bind[i]).applyMatrix4(blend).sub(this.origin);
@@ -280,19 +323,21 @@ export class HairSim {
     const kick = w.subVectors(this.moved, jump).clone();
     this.moved.copy(jump);
     this.turnIn = (this.turnIn + 1) % this.chains.length;
+    if (this.combed) this.lay(span);
     this.chains.forEach((c, k) => {
       for (let i = 1; i < c.p.length; i++) { c.v[i].add(kick); this.gather(c.p[i], c.touch[i], k === this.turnIn); }
     });
     // whole steps that end exactly on this frame, with roots and skin moving evenly between frames
     const steps = Math.max(2, Math.round(span / STEP)), h = span / steps;
     this.time = (this.time ?? 0) + span;
-    air.copy(this.carry).multiplyScalar(SHELTER - 1).add(this.wind);
+    across.set(1, 0, 0).transformDirection(this.skin.matrixWorld);
     for (let s = 1; s <= steps; s++) {
       for (const c of this.chains) this.fall(c, h, s / steps, span, s % 2 === 1);
       for (let it = 0; it < 4; it++) { this.crowd(h); for (const c of this.chains) this.hold(c, h); }
       for (const c of this.chains) this.rub(c, h);
       this.cling(h);
     }
+    if (this.brush.left > 0) { this.brush.left -= span; this.learn(span); }
     for (const c of this.chains) this.pose(c);
     // the skin each weight is over right now, so the hairs around it stay on top of it
     const T = this.texture.image.data, base = SKIN_WIDTH * this.rows * 8;
@@ -301,10 +346,92 @@ export class HairSim {
       const t = c.touch[i], o = base + (c.first + i) * 4;
       if (t.on) this.surface(c.p[i], t, 1, span);
       T[o + 3] = t.on ? 1 : 0;
+      T[o + SKIN_WIDTH * 4 + 3] = c.glow;
+      v.copy(t.normal).transformDirection(home).toArray(T, o + SKIN_WIDTH * 4); // which way is out, for the light on the hair too
       if (!t.on) continue;
       v.copy(c.p[i]).addScaledVector(t.normal, t.level - c.p[i].dot(t.normal)).add(this.origin).applyMatrix4(home).toArray(T, o);
-      v.copy(t.normal).transformDirection(home).toArray(T, o + SKIN_WIDTH * 4);
     }
+  }
+
+  /** The brush is at `p` (scene) moving at `v` relative to him, its long axis `axis` reaching `half` each way. Holds for a few frames. */
+  comb(p, v, axis, half) {
+    const b = this.brush, speed = v.length();
+    if (!(speed >= 0) || !(p.x + p.y + p.z === p.x + p.y + p.z)) return;
+    b.left = 0.07;
+    b.p.copy(p); b.v.copy(v); b.axis.copy(axis); b.half = half;
+    if (speed > 1.2) b.v.multiplyScalar(1.2 / speed);
+  }
+
+  /** The weight nearest a scene point within `reach`, or null. */
+  at(p, reach) {
+    const o = this.origin, f = this.found;
+    let best = reach * reach;
+    f.chain = null;
+    for (const c of this.chains) for (let i = 1; i < c.p.length; i++) {
+      const q = c.p[i], x = q.x + o.x - p.x, y = q.y + o.y - p.y, z = q.z + o.z - p.z, d = x * x + y * y + z * z;
+      if (d < best) { best = d; f.chain = c; f.i = i; }
+    }
+    return f.chain && f;
+  }
+
+  /** The front-most weight the line of sight passes within `reach` of, or null. `far` is the distance along it. */
+  under(origin, dir, reach) {
+    const o = this.origin, f = this.found;
+    f.chain = null; f.far = Infinity;
+    for (const c of this.chains) for (let i = 1; i < c.p.length; i++) {
+      const q = c.p[i], x = q.x + o.x - origin.x, y = q.y + o.y - origin.y, z = q.z + o.z - origin.z, t = x * dir.x + y * dir.y + z * dir.z;
+      if (t > 0 && t < f.far && x * x + y * y + z * z - t * t < reach * reach) { f.far = t; f.chain = c; f.i = i; }
+    }
+    return f.chain && f;
+  }
+
+  /** How caught a weight at p is in the bristles, 0..1. */
+  grip(p) {
+    const b = this.brush, o = this.origin, x = p.x + o.x - b.p.x, y = p.y + o.y - b.p.y, z = p.z + o.z - b.p.z;
+    const a = Math.max(-b.half, Math.min(b.half, x * b.axis.x + y * b.axis.y + z * b.axis.z));
+    const d = ((x - b.axis.x * a) ** 2 + (y - b.axis.y * a) ** 2 + (z - b.axis.z * a) ** 2) / (COMB * COMB);
+    return d < 1 ? 1 - d * d : 0;
+  }
+
+  /** A combed lock remembers which way it went. Kept in his space, so it turns and walks with him. */
+  learn(dt) {
+    const b = this.brush;
+    if (b.v.lengthSq() < 0.0064) return;
+    for (const c of this.chains) {
+      let g = 0;
+      for (let i = 1; i < c.p.length; i++) g = Math.max(g, this.grip(c.p[i]));
+      if (!g) continue;
+      v.copy(b.v).transformDirection(home.copy(c.blend).invert());
+      if (c.kind === 'tail' && v.z > 0) v.z = 0; // it is not pushed in between his legs
+      if (!c.hold) { this.combed++; c.lay.set(0, 0, 0); }
+      c.lay.lerp(v, 1 - Math.exp(-11 * g * dt));
+      c.hold = Math.min(1, c.hold + g * dt * 9);
+      c.age = 0;
+    }
+  }
+
+  /** How each combed lock pulls this frame, and the slow letting go. */
+  lay(dt) {
+    const calm = 1 / (1 + 1.5 * this.carry.length()); // at speed the wind has its way
+    this.combed = 0;
+    for (const c of this.chains) {
+      c.push.set(0, 0, 0);
+      c.glow = 0;
+      if (!c.hold) continue;
+      c.age += dt;
+      const left = Math.min(1, (KEEP + FADE - c.age) / FADE);
+      if (!(left > 0)) { c.hold = 0; continue; }
+      this.combed++;
+      c.glow = c.hold * left;
+      const size = c.lay.length();
+      if (size > 1e-4) c.push.copy(c.lay).transformDirection(c.blend).multiplyScalar(G * (LAY[c.kind] ?? 1) * size * c.glow * calm);
+    }
+  }
+
+  /** Takes a share of every set away, 0..1. */
+  settle(amount) {
+    const keep = 1 - Math.min(1, Math.max(0, amount));
+    for (const c of this.chains) { c.hold *= keep; if (c.hold < 0.02) c.hold = 0; }
   }
 
   /** Gravity and air move every weight freely. */
@@ -320,9 +447,14 @@ export class HairSim {
       c.x[i].copy(p);
       u.y -= G * h;
       // air does not arrive evenly: eddies ride down the tail with the wind, so its parts are pushed at different times
-      gustAt.copy(air);
+      const lee = c.touch[i].on ? LEE[c.kind] : 1;
+      gustAt.copy(this.carry).multiplyScalar(SHELTER - 1).addScaledVector(this.wind, lee);
+      if (c.kind !== 'tail') { // and a light stir, never the same in two locks
+        const speed = gustAt.length(), stir = 0.4 * speed * Math.min(1, i / 3), t = this.time * (0.9 + 0.5 * speed), a = i * 0.7 + c.first * 1.7;
+        gustAt.x += stir * Math.sin(t * 1.3 - a); gustAt.z += stir * Math.sin(t * 0.9 - a * 1.4 + 2);
+      }
       if (c.kind === 'tail') {
-        const speed = air.length(), swirl = EDDY * speed * Math.min(1, i / 4), t = this.time * (1.1 + 0.55 * speed), a = i * 0.8 + c.bind[0].x * 9 + c.bind.at(-1).x * 14 + c.bind.at(-1).z * 11;
+        const air = gustAt, speed = air.length(), swirl = EDDY * speed * Math.min(1, i / 4), t = this.time * (1.1 + 0.55 * speed), a = i * 0.8 + c.bind[0].x * 9 + c.bind.at(-1).x * 14 + c.bind.at(-1).z * 11;
         gustAt.x += swirl * (Math.sin(t * 1.7 - a) + 0.6 * Math.sin(t * 2.9 - a * 1.6 + 1.3)) * 0.7;
         gustAt.z += swirl * Math.sin(t * 1.3 - a * 1.2 + 2.1) * 0.6;
         gustAt.y += swirl * Math.sin(t * 2.1 - a * 0.9 + 4.0) * 0.4;
@@ -332,6 +464,13 @@ export class HairSim {
       const along = v.dot(r1), drag = (G / k.fall ** 2) * v.length() * h; // air slips along a hair and pushes across it
       v.addScaledVector(r1, -along).multiplyScalar(1 / (1 + drag)).addScaledVector(r1, along / (1 + 0.25 * drag));
       u.addVectors(v, gustAt);
+      const held = this.brush.left > 0 ? this.grip(p) : 0;
+      if (held) u.lerp(this.brush.v, 1 - Math.exp(-GRAB * held * h));
+      u.addScaledVector(c.push, h * Math.min(1, i / 2));
+      if (c.kind === 'mane') { // over the crest
+        const off = (p.x - c.p[0].x) * across.x + (p.y - c.p[0].y) * across.y + (p.z - c.p[0].z) * across.z;
+        if (off < 0.05) u.addScaledVector(across, SIDE * h * Math.min(1, (0.05 - off) / 0.06) * (1 - 0.8 * c.glow));
+      }
       p.addScaledVector(u, h);
       if (look) this.surface(p, c.touch[i], s, span);
     }
@@ -342,7 +481,7 @@ export class HairSim {
     const k = KIND[c.kind], n = c.p.length - 1, P = c.p, give = 1 / (c.bend * h * h);
     // the root leaves the skin at its own angle
     v.copy(P[0]).addScaledVector(c.grow, c.len[0]).sub(P[1]);
-    P[1].addScaledVector(v, 1 / (1 + give / FOLLICLE));
+    P[1].addScaledVector(v, 1 / (1 + give / FOLLICLE[c.kind]));
     for (let i = 1; i < n; i++) {
       const fixed = i === 1 ? 0 : 1; // the root itself is part of the skin
       v.copy(P[i - 1]).addScaledVector(P[i], -2).add(P[i + 1]).multiplyScalar(-1 / (fixed + 5 + 4 * give));

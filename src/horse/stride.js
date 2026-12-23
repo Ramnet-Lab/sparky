@@ -52,7 +52,21 @@ const wrap = (x) => x - Math.floor(x);
 const near = (x) => x - Math.round(x);
 const smooth = (x) => x * x * (3 - 2 * x);
 const UP = new THREE.Vector3(0, 1, 0), LEAN = 0.62; // share of a turn's sideways push he leans into
-const NECK = [['spine006', 0, 0.36], ['neck001', 0.16, 0.4], ['neck002', 0.18, 0.2], ['neck003', 0.2, 0], ['neck004', 0.2, -0.16], ['head', 0.26, -0.35]]; // how turning the head, and lowering it, is shared along the neck
+const NECK = [['spine006', 0, 0.36, 0.3], ['neck001', 0.16, 0.4, 0.34], ['neck002', 0.18, 0.2, 0.18], ['neck003', 0.2, 0, 0.1], ['neck004', 0.2, -0.16, 0.08], ['head', 0.26, -0.35, 0]]; // how turning the head, lowering it, and the neck's own swing are shared along the neck
+/**
+ * How his trunk moves in each gait, on top of the rise and rocking his legs give him. From measured horses (see the numbers in research on back, neck and head motion):
+ * tuck: the loin rounds as the hind legs come under him and opens as they push off (radians each way), most rounded at `gather` of the stride.
+ * level: the share of his rocking that reaches the shoulders; the loin takes up the rest. sway, roll: the hips swing and dip with each hind leg.
+ * brace: how firmly the neck is held (1/s) and calm: how soon it settles. nod: the walk's own nod.
+ */
+const TRUNK = {
+  stand: { tuck: 0, gather: 0, level: 1, sway: 0, roll: 0, brace: 13, calm: 0.8, nod: 0, reach: 0 },
+  walk: { tuck: 0.012, gather: 0, level: 1, sway: 0.05, roll: 0.062, brace: 15, calm: 0.7, nod: 0.075, reach: 0.02 },
+  trot: { tuck: 0.008, gather: 0, level: 1, sway: 0.028, roll: 0.036, brace: 27, calm: 0.5, nod: 0, reach: -0.03 },
+  canter: { tuck: 0.065, gather: 0.94, level: 0.62, sway: 0.04, roll: 0.03, brace: 6.5, calm: 0.4, nod: 0, reach: 0.02 },
+  gallop: { tuck: 0.1, gather: 0.95, level: 0.85, sway: 0.05, roll: 0.03, brace: 7.5, calm: 0.4, nod: 0, reach: 0.13 },
+};
+const BACK = [['spine003', 0.55], ['spine004', 0.28], ['spine005', 0.17]]; // where the back bends, loin first
 const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), FORE = new THREE.Vector3(0, 0, 1);
 const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3(), spot = new THREE.Vector3(), turned = new THREE.Quaternion();
 const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), roll = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
@@ -83,14 +97,20 @@ export class Stride {
     this.turning = 0;
     this.tilt = 0; // the slope he stands on, nose up positive
     this.bank = 0;
+    this.snug = 0; // he leans on whoever stands beside him
     this.gaze = { yaw: 0, v: 0 }; // his head turned from straight ahead
     this.bow = { a: 0, v: 0 }; // his head let down to the grass, 0 to 1
     this.glance = 0; // where the rider or his own interest asks him to look
     this.graze = 0;
+    this.chin = 0; // his nose held out ahead of him, as when he drinks (radians)
     this.toss = { yaw: 0, pitch: 0, roll: 0 }; // quick moves of the head on top of all that
     this.onHoof = null; // called with each hoof that lands
-    this.neck = NECK.map(([n, turn, dip]) => ({ bone: horse.bones[`DEF-${n}`], turn, dip, own: new THREE.Quaternion() }));
+    this.carry = { a: 0, v: 0, poll: 0, pv: 0, lift: 0, rock: 0 }; // his neck swinging against his trunk, and his head against his neck
+    this.back = { loin: horse.bones['DEF-spine001'], at: new THREE.Vector3(), own: new THREE.Quaternion(), parts: BACK.map(([n, k]) => ({ bone: horse.bones[`DEF-${n}`], k, own: new THREE.Quaternion() })) };
+    this.neck = NECK.map(([n, turn, dip, swing]) => ({ bone: horse.bones[`DEF-${n}`], turn, dip, swing, own: new THREE.Quaternion() }));
     for (const n of this.neck) n.own.copy(n.bone.quaternion);
+    this.back.own.copy(this.back.loin.quaternion); this.back.at.copy(this.back.loin.position);
+    for (const n of this.back.parts) n.own.copy(n.bone.quaternion);
     this.airborne = false;
     this.setoff = null; // the moment before the first step
     this.mixer = new THREE.AnimationMixer(horse.root);
@@ -123,7 +143,7 @@ export class Stride {
       const inHoof = sk.boneInverses[sk.bones.indexOf(chain[4])];
       return {
         name, k, chain, parts, range, curve: Object.fromEntries(GAIT.map(([n]) => [n, parts.map((b) => curve(horse.clips[n], b.name))])),
-        shown: parts.map(() => new THREE.Quaternion()), aim: parts.map(() => new THREE.Quaternion()), spin: parts.map(() => new THREE.Vector3()), going: parts.map(() => new THREE.Vector3()), off: parts.map(() => new THREE.Vector3()), drift: parts.map(() => new THREE.Vector3()), rate: parts.map(() => new THREE.Vector3()), lag: parts.map(() => new THREE.Vector3()), top: chain[0].position.clone(), gives: 0, switched: false, ready: false, local, home: tip.z, length: tip.z - z0, back: new THREE.Vector3(tip.x, 0, z0).applyMatrix4(inHoof), toe: tip.clone().applyMatrix4(inHoof),
+        shown: parts.map(() => new THREE.Quaternion()), aim: parts.map(() => new THREE.Quaternion()), spin: parts.map(() => new THREE.Vector3()), going: parts.map(() => new THREE.Vector3()), off: parts.map(() => new THREE.Vector3()), drift: parts.map(() => new THREE.Vector3()), rate: parts.map(() => new THREE.Vector3()), lag: parts.map(() => new THREE.Vector3()), top: chain[0].position.clone(), gives: 0, switched: false, ready: false, local, home: tip.z, length: tip.z - z0, wide: tip.x, back: new THREE.Vector3(tip.x, 0, z0).applyMatrix4(inHoof), toe: tip.clone().applyMatrix4(inHoof),
         down: true, fresh: true, s: 0.5, t: 0, start: 0, up: 0, waits: false, tip: 0, gap: new THREE.Vector3(), wait: 0, load: 0, want: 0, missed: 0, yaw: 0, from: 0, was: 0,
         at: new THREE.Vector3(tip.x, 0, tip.z),
       };
@@ -167,7 +187,9 @@ export class Stride {
       this.choose(dt / parts, wanted);
       this.footing(dt / parts);
       this.push(dt / parts, wanted);
+      this.swingNeck(dt / parts);
     }
+    this.solid?.(); // trees and walls
     this.pose(dt);
   }
 
@@ -185,7 +207,7 @@ export class Stride {
     const { x, z } = this.place, f = this.ground(x + Z.x * 0.55, z + Z.z * 0.55), h = this.ground(x - Z.x * 0.55, z - Z.z * 0.55);
     this.place.y = (f + h) / 2;
     this.tilt = Math.atan2(f - h, 1.1);
-    this.bank += (-Math.atan(this.turning * v / GRAVITY) * LEAN - this.bank) * (1 - Math.exp(-6 * dt));
+    this.bank += (-Math.atan(this.turning * v / GRAVITY) * LEAN + this.snug - this.bank) * (1 - Math.exp(-6 * dt));
     // the head goes first: he looks where he is about to be
     const look = clamp(off * 0.75 + this.turning * 0.4 + this.glance, -1.05, 1.05);
     const spring = (o, key, to, k) => { o.v += ((to - o[key]) * k * k - 2 * k * o.v) * dt; o[key] += o.v * dt; };
@@ -193,15 +215,64 @@ export class Stride {
     spring(this.bow, 'a', v < 0.4 ? this.graze : 0, 3.2);
   }
 
+  /** One number of the trunk's motion, mixed over the gaits he is between. */
+  trunk(key) { let sum = 0; for (const [n, w] of Object.entries(this.blend)) sum += w * TRUNK[n][key]; return sum; }
+
+  /**
+   * His neck is a heavy beam hung from the withers on an elastic ligament, and his head hangs from its end the same way.
+   * When the withers are thrown up or the trunk tips, the neck lags, then follows; at a trot he holds it still.
+   */
+  swingNeck(dt) {
+    const c = this.carry, up = (this.lift.v - c.lift) / dt, tip = (this.rock.v - c.rock) / dt; // the withers' lift and the trunk's tipping, sped up
+    c.lift = this.lift.v; c.rock = this.rock.v;
+    const w = this.trunk('brace'), z = this.trunk('calm'), push = clamp(-0.3 * up - 0.95 * tip, -45, 45);
+    c.v += (push - w * w * c.a - 2 * z * w * c.v) * dt;
+    c.a = clamp(c.a + c.v * dt, -0.3, 0.3);
+    const h = w * 1.35; // the head is lighter and quicker, and keeps his face to the way ahead
+    c.pv += ((-0.9 * c.a - c.poll) * h * h - 1.1 * h * c.pv) * dt;
+    c.poll += c.pv * dt;
+  }
+
+  /** Bends his back: the loin rounds and opens, the hips swing, and the shoulders ride steadier than the croup. */
+  flex() {
+    const { loin, parts } = this.back, hold = parts.at(-1).bone, p = this.phase;
+    let tuck = 0, level = 0, sway = 0, roll_ = 0;
+    for (const [n, w] of Object.entries(this.blend)) {
+      const t = TRUNK[n]; level += w * t.level;
+      if (n === 'stand') continue;
+      const g = this.gaits[n].strike, two = n === 'walk' || n === 'trot', left = n === 'walk' || n === 'trot' ? g.LH : g.LH / 2 + 0.25, size = w * Math.min(1, this.scale + 0.15);
+      tuck += size * t.tuck * Math.cos(TURN * (two ? 2 : 1) * (p - t.gather));
+      sway -= size * t.sway * Math.cos(TURN * (p - left)); // the hip whose leg reaches forward goes with it
+      roll_ += size * t.roll * Math.cos(TURN * (p - left - 0.3)); // and the hip whose leg swings drops
+    }
+    const front = (1 - level) * this.rock.a; // what the shoulders are spared of his rocking, nose down positive
+    keep.setFromAxisAngle(X, -tuck).multiply(q.setFromAxisAngle(UP, sway)).multiply(roll.setFromAxisAngle(Z, roll_)); // the hips, seen from the world
+    hold.getWorldPosition(a);
+    loin.parent.getWorldQuaternion(pq);
+    loin.quaternion.premultiply(q.copy(pq).invert().multiply(keep).multiply(pq));
+    // each joint of the back gives some of it back, so past the last one only the steadier shoulders are left
+    keep.setFromAxisAngle(X, tuck + front).multiply(q.setFromAxisAngle(UP, -sway)).multiply(roll.setFromAxisAngle(Z, -roll_));
+    for (const { bone, k } of parts) {
+      bone.parent.getWorldQuaternion(pq);
+      bone.quaternion.premultiply(q.copy(pq).invert().multiply(turned.identity().slerp(keep, k)).multiply(pq));
+    }
+    loin.updateMatrixWorld(true);
+    hold.getWorldPosition(b);
+    loin.position.add(a.sub(b).applyQuaternion(loin.parent.getWorldQuaternion(pq).invert()));
+    loin.updateMatrixWorld(true);
+  }
+
   /** Turns neck and head on top of whatever the gait does with them. */
   bearing() {
+    const c = this.carry, free = 1 - Math.min(1, this.bow.a), nod = -this.trunk('nod') * Math.cos(2 * TURN * (this.phase - 0.29)) * Math.min(1, this.scale);
+    const lift = (c.a + nod) * free, reach = this.trunk('reach') * free; // up is positive
     for (const n of this.neck) {
       const { bone } = n;
       n.own.copy(bone.quaternion);
       bone.parent.getWorldQuaternion(pq);
       a.copy(UP).applyQuaternion(this.root.quaternion);
       q.setFromAxisAngle(a, (this.gaze.yaw + this.toss.yaw) * n.turn).multiply(roll.setFromAxisAngle(Z, this.toss.roll * n.turn));
-      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05 + this.toss.pitch * n.turn);
+      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05 + this.toss.pitch * n.turn - (n.dip === -0.35 ? this.chin + c.poll * free + nod * -0.35 + reach * 0.9 : n.swing * lift - n.swing * reach));
       bone.quaternion.premultiply(q.multiply(keep).multiply(pq).premultiply(pq.invert()));
     }
   }
@@ -266,7 +337,7 @@ export class Stride {
       const called = !leg.waits && leg.due > leg.duty + 0.05 && leg.due < 0.92 && leg.s > 0.45 && Math.abs(this.rock.a - this.ref.a) < 0.09 && others.length >= (leg.duty > 0.5 ? 3 : 2);
       // walking, he keeps one fore and one hind hoof down
       const twisted = Math.abs(near((leg.yaw - this.yaw) / TURN) * TURN) > 0.16 + 0.05 * leg.k; // turning on the spot, he picks his feet up one by one
-      const square = still && this.speed < 0.25 && (Math.abs(ahead - leg.home) > 0.05 || twisted) && others.length === 3;
+      const square = still && this.speed < 0.25 && (Math.abs(ahead - leg.home) > 0.05 || twisted || Math.abs((leg.at.x - this.place.x) * X.x + (leg.at.z - this.place.z) * X.z - leg.wide) > 0.045) && others.length === 3;
       if (square || (!still && ((leg.s >= (this.gait === 'walk' && this.legs.some((l) => l.k === leg.k && !l.down) ? 1.25 : 1) && safe) || called)) || (still && leg.s > 1.2 && safe)) this.raise(leg);
     }
     // whoever carries him now, someone must be down before that ends
@@ -359,6 +430,8 @@ export class Stride {
       act.time = n === 'stand' ? 0 : wrap(this.phase) * act.getClip().duration;
     }
     for (const n of this.neck) n.bone.quaternion.copy(n.own);
+    this.back.loin.quaternion.copy(this.back.own); this.back.loin.position.copy(this.back.at);
+    for (const n of this.back.parts) n.bone.quaternion.copy(n.own);
     for (const leg of this.legs) leg.chain[0].position.copy(leg.top);
     this.face?.clear();
     this.mixer.update(0);
@@ -370,8 +443,9 @@ export class Stride {
     this.root.position.copy(this.com).applyQuaternion(keep).sub(b).add(this.place);
     this.root.position.y += this.lift.y - this.ref.y;
     this.root.updateMatrixWorld(true);
+    this.flex();
     this.bearing();
-    this.neck[0].bone.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
     for (const leg of this.legs) { if (leg.down) leg.s = this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
     this.settle();
   }

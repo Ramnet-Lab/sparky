@@ -27,12 +27,25 @@ const COATS = {
   gray: [0x9c9a96, 0x4a4745, 0xb9b6b0, 0, 0, 1], black: [0x191412, 0x100d0c, 0x0c0a09, 0, 0, 0],
   pinto: [0x50240f, 0x45210f, 0x1c120d, 1, 1, 0], dun: [0x8d6840, 0x221810, 0x1b130e, 0, 0, 0],
 };
-// coat, size, mare she stays by (foals only)
+// coat, size (or a foal's age), mare it stays by (foals only)
 const BANDS = {
-  low: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.03], ['gray', 0.94], ['sorrel', 0.6, 0]],
-  medium: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.04], ['gray', 0.94], ['flaxen', 0.99], ['dun', 0.92], ['sorrel', 0.62, 0]],
-  high: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.04], ['gray', 0.94], ['flaxen', 0.99], ['sorrel', 0.93], ['bay', 0.62, 0], ['sorrel', 0.6, 1]],
+  low: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.03], ['gray', 0.94], ['sorrel', 'month1', 0]],
+  medium: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.04], ['gray', 0.94], ['flaxen', 0.99], ['dun', 0.92], ['sorrel', 'month1', 0]],
+  high: [['bay', 1], ['pinto', 0.95], ['buckskin', 0.97], ['black', 1.04], ['gray', 0.94], ['flaxen', 0.99], ['sorrel', 0.93], ['bay', 'month6', 0], ['sorrel', 'month1', 1]],
 };
+// Foals by age. size: height at the withers next to an adult (1 month about 69%, 6 months about 85%). stride: how long a step
+// is next to an adult's, short so little legs beat faster. top: m/s, under every adult (1 month about 70%, 6 months 83%).
+// legs, back, wide, neck, muzzle: shape next to a grown horse of the same height (leggy, short and narrow, small head end).
+const FOALS = {
+  month1: { size: 0.69, stride: 0.62, top: 8.6, legs: 1.09, back: 0.82, wide: 0.82, neck: 0.8, muzzle: 0.7 },
+  month6: { size: 0.85, stride: 0.8, top: 10.4, legs: 1.05, back: 0.92, wide: 0.9, neck: 0.9, muzzle: 0.85 },
+};
+const TOP = 12.8, FLEE = [11.8, 12.4]; // m/s: a feral adult's flat out, and the pace the band runs at
+const PUSH = 3; // m/s: the most a correction adds to a horse's own step, about a quick sidestep
+const BELLY = 0.92, WITHERS = 1.55; // heights on the grown mesh, for stretching a foal's legs
+// each body is a row of circles down its middle, nose to tail: where the first one is, how far apart, how many
+const RING = { from: -1.25, step: 0.28, n: 12 };
+const CLEAR = 0.05, LEAST = 0.012; // m of daylight aimed for between two bodies, and the least ever accepted
 const SLOTS = 8; // vectors of data per horse
 const YARD = { x: 0, z: 30, r: 115 }; // world circle round the barn, paddocks and fence lines, which wild horses leave alone
 
@@ -145,7 +158,7 @@ function shape(horse, trace, boneIndex) {
 const fract1 = (x) => x - Math.floor(x);
 
 /** Poses a private copy of the skeleton through every baked frame and writes where each point and normal goes. */
-function bake(horse, trace) {
+function bake(horse, trace, kinds) {
   const root = clone(horse.root);
   root.position.set(0, 0, 0); root.quaternion.identity(); root.scale.setScalar(1);
   let skin = null;
@@ -169,7 +182,20 @@ function bake(horse, trace) {
   }).filter(Boolean);
 
   const rows = POSES.reduce((s, p) => s + p[2], 0), half = THREE.DataUtils.toHalfFloat;
-  const points = new Uint16Array(count * rows * 4), normals = new Uint16Array(count * rows * 4);
+  const points = new Uint16Array(count * rows * kinds.length * 4), normals = new Uint16Array(count * rows * kinds.length * 4);
+  // where the hooves rest, fore and hind, and how much each point belongs to the neck, the head or a leg
+  const foot = [0, 0], feet = [0, 0];
+  for (let i = 0; i < count; i++) if (parts.K[i * 4] === 1) { const f = parts.P[i * 3 + 2] > 0 ? 0 : 1; foot[f] += parts.P[i * 3 + 2]; feet[f]++; }
+  foot[0] /= feet[0]; foot[1] /= feet[1];
+  const under = (b, name) => { for (let o = b; o?.isBone; o = o.parent) if (o.name === name) return true; return false; };
+  const headBone = skeleton.bones.map((b) => under(b, 'DEF-head')), neckBone = skeleton.bones.map((b) => !under(b, 'DEF-head') && /^DEF-(spine006|neck00)/.test(b.name));
+  const share4 = (i, of) => { let w = 0; for (let k = i * 4; k < i * 4 + 4; k++) if (parts.W[k] && of[parts.J[k]]) w += parts.W[k]; return w; };
+  const headW = Float32Array.from({ length: count }, (_, i) => share4(i, headBone)), neckW = Float32Array.from({ length: count }, (_, i) => share4(i, neckBone));
+  const spot = (name) => new THREE.Vector3().setFromMatrixPosition(bones[name].matrixWorld);
+  const v = new THREE.Vector3(), nose = new THREE.Vector3(), B = new THREE.Vector3(), H = new THREE.Vector3(), along = new THREE.Vector3(), neck = new THREE.Vector3();
+  /** The circles that cover every point of one kind of horse in one pose: radius of each, and the heights it spans. */
+  const empty = () => ({ r: new Float32Array(RING.n), lo: new Float32Array(RING.n).fill(9), hi: new Float32Array(RING.n).fill(-9) });
+  const circles = kinds.map(() => ({}));
   const mats = skeleton.bones.map(() => new THREE.Matrix4());
   const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), pq = new THREE.Quaternion(), q = new THREE.Quaternion(), turn = new THREE.Quaternion();
   const poses = {}, muzzle = boneIndex['DEF-noseL'];
@@ -179,6 +205,7 @@ function bake(horse, trace) {
     poses[name] = { start: row, frames };
     const duration = horse.clips[clip].duration;
     measured.lowest[name] = 9;
+    for (const c of circles) c[name] = empty();
     for (let f = 0; f < frames; f++, row++) {
       const u = f / frames;
       for (const t of tracks[clip]) t.to.fromArray(t.at.evaluate(clip === 'stand' ? 0 : u * duration));
@@ -202,6 +229,10 @@ function bake(horse, trace) {
       skeleton.bones.forEach((b, i) => mats[i].multiplyMatrices(b.matrixWorld, inverses[i]).multiply(bindMatrix));
       if (name === 'graze') { const nose = new THREE.Vector3().setFromMatrixPosition(skeleton.bones[muzzle].matrixWorld); measured.muzzle = Math.min(measured.muzzle, nose.y); }
       const { P, N, J, W } = parts;
+      B.copy(spot('DEF-spine006')); H.copy(spot('DEF-head')); nose.copy(spot('DEF-noseL')).setX(H.x);
+      neck.subVectors(H, B); along.subVectors(nose, H);
+      const long = along.length(), span = neck.lengthSq();
+      along.divideScalar(long);
       for (let i = 0; i < count; i++) {
         const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], a = N[i * 3], b = N[i * 3 + 1], c = N[i * 3 + 2];
         let px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0;
@@ -212,20 +243,41 @@ function bake(horse, trace) {
           px += w * (e[0] * x + e[4] * y + e[8] * z + e[12]); py += w * (e[1] * x + e[5] * y + e[9] * z + e[13]); pz += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
           nx += w * (e[0] * a + e[4] * b + e[8] * c); ny += w * (e[1] * a + e[5] * b + e[9] * c); nz += w * (e[2] * a + e[6] * b + e[10] * c);
         }
-        const o = (row * count + i) * 4, l = Math.hypot(nx, ny, nz) || 1;
-        points[o] = half(px); points[o + 1] = half(py); points[o + 2] = half(pz);
-        normals[o] = half(nx / l); normals[o + 1] = half(ny / l); normals[o + 2] = half(nz / l);
-        if (parts.K[i * 4] === 1) measured.lowest[name] = Math.min(measured.lowest[name], py);
+        const l = Math.hypot(nx, ny, nz) || 1, part = parts.K[i * 4], down = parts.K[i * 4 + 2];
+        if (part === 1) measured.lowest[name] = Math.min(measured.lowest[name], py);
+        // loose hair is blown about by the shader, so its circle reaches a little farther
+        const loose = part > 2.5 ? 0.34 * down * down : part > 1.5 ? 0.09 * down * down : 0;
+        kinds.forEach((kind, m) => {
+          const F = FOALS[kind];
+          v.set(px, py, pz);
+          if (F) { // a shorter neck and muzzle, then a short narrow back on long legs, the legs swinging as far as its step is long
+            const t = headW[i] + neckW[i] * hold((v.x - B.x) * neck.x / span + (v.y - B.y) * neck.y / span + (v.z - B.z) * neck.z / span, 0, 1);
+            const past = (v.x - H.x) * along.x + (v.y - H.y) * along.y + (v.z - H.z) * along.z - long * 0.45;
+            if (past > 0) v.addScaledVector(along, -past * (1 - F.muzzle) * headW[i]);
+            v.addScaledVector(neck, -(1 - F.neck) * t);
+            const leg = part > 1.5 ? 0 : hold((BELLY - y) / 0.28, 0, 1), root = foot[z > 0 ? 0 : 1];
+            v.z = lerp(v.z * F.back, root * F.back + (v.z - root) * (F.stride / F.size), leg);
+            const tall = BELLY * F.legs;
+            v.y = v.y < BELLY ? v.y * F.legs : tall + (v.y - BELLY) * (WITHERS - tall) / (WITHERS - BELLY);
+            v.x *= F.wide;
+          }
+          const o = ((m * rows + row) * count + i) * 4;
+          points[o] = half(v.x); points[o + 1] = half(v.y); points[o + 2] = half(v.z);
+          normals[o] = half(nx / l); normals[o + 1] = half(ny / l); normals[o + 2] = half(nz / l);
+          const ring = circles[m][name], k = hold(Math.round((v.z - RING.from) / RING.step), 0, RING.n - 1);
+          ring.r[k] = Math.max(ring.r[k], Math.hypot(v.x, v.z - (RING.from + k * RING.step)) + loose + 0.004);
+          ring.lo[k] = Math.min(ring.lo[k], v.y); ring.hi[k] = Math.max(ring.hi[k], v.y);
+        });
       }
     }
   }
-  const picture = (data) => { const t = new THREE.DataTexture(data, count, rows, THREE.RGBAFormat, THREE.HalfFloatType); t.needsUpdate = true; return t; };
+  const picture = (data) => { const t = new THREE.DataTexture(data, count, rows * kinds.length, THREE.RGBAFormat, THREE.HalfFloatType); t.needsUpdate = true; return t; };
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(parts.P, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(parts.N, 3));
   geometry.setAttribute('kind', new THREE.Float32BufferAttribute(parts.K, 4));
   geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(parts.I), 1));
-  return { geometry, points: picture(points), normals: picture(normals), poses, measured, triangles: parts.I.length / 3, vertices: count };
+  return { geometry, points: picture(points), normals: picture(normals), poses, rows, circles, measured, triangles: parts.I.length / 3, vertices: count };
 }
 
 /** One lit material for the whole band: posed from the pictures, placed and colored from each horse's few numbers. */
@@ -250,9 +302,6 @@ function paint({ points, normals }, data) {
     p.x.addAssign(mane.mul(loose).mul(kind.w).mul(flap.mul(0.5).add(0.6)).mul(share.gust.mul(0.012).add(run.mul(0.007))));
     p.y.addAssign(mane.mul(loose).mul(run.mul(0.003)));
     p.x.addAssign(tail.mul(loose).mul(sin(share.time.mul(9).add(kind.y.mul(1.7)).add(seed))).mul(run.mul(0.006)));
-    // a foal is narrow and short in the back, long in the leg
-    const young = step(body.x, 0.8);
-    p.mulAssign(mix(vec3(1), vec3(0.86, 1.08, 0.86), young));
     p.mulAssign(body.x);
     const cp = cos(body.y), sp = sin(body.y), cy = cos(where.w), sy = sin(where.w);
     const tip = vec3(p.x, p.y.mul(cp).add(p.z.mul(sp)), p.z.mul(cp).sub(p.y.mul(sp))).toVar();
@@ -297,7 +346,7 @@ function paint({ points, normals }, data) {
   // ragged ends and gaps: each strand stops at its own length, thins toward the tip, and a foal's are short
   m.maskNode = Fn(() => {
     const u = k.y.mul(9), strand = fract(sin(floor(u).mul(91.7).add(seed)).mul(437.5));
-    const long = mix(float(0.55), float(1.04), strand).mul(mix(1, 0.55, step(size, 0.8)));
+    const long = mix(float(0.55), float(1.04), strand).mul(mix(1, 0.55, step(size, 0.9)));
     // gaps close up once they are finer than a pixel, so far hair does not crawl
     const thin = smoothstep(0.25, 1, k.z).mul(0.34).mul(float(1).sub(smoothstep(0.25, 0.7, fwidth(u))));
     const solid = step(thin, abs(fract(u.add(sin(k.z.mul(9).add(floor(u))).mul(0.18))).sub(0.5)).oneMinus().sub(0.5));
@@ -311,7 +360,10 @@ export class Herd {
   constructor({ scene, horse, gaits, index, ground, trees, quality = 'medium' }) {
     const t0 = performance.now();
     this.ground = ground; this.trees = trees; this.gaits = gaits;
-    const cast = BANDS[quality] ?? BANDS.medium, made = bake(horse, index);
+    const cast = BANDS[quality] ?? BANDS.medium, kinds = ['adult', ...new Set(cast.map((c) => c[1]).filter((v) => FOALS[v]))];
+    const made = bake(horse, index, kinds);
+    this.circles = made.circles; this.rows = made.rows; this.own = horse.root;
+    this.neck = ['DEF-spine006', 'DEF-head', 'DEF-noseL'].map((n) => horse.bones?.[n]); this.at = this.neck.map(() => new THREE.Vector3());
     Object.assign(this, { poses: made.poses, stats: { ...made.measured, triangles: made.triangles, vertices: made.vertices, horses: cast.length } });
     const data = Array.from({ length: cast.length * SLOTS }, () => new THREE.Vector4());
     this.data = data;
@@ -320,12 +372,19 @@ export class Herd {
       const rgb = (hex, w, k) => { const c = new THREE.Color(hex); data[i * SLOTS + k].set(c.r, c.g, c.b, w); };
       rgb(bodyHex, pinto, 4); rgb(legHex, blaze && mare === undefined && i % 3 !== 0 ? 1 : pinto, 5); rgb(maneHex, gray, 6);
       data[i * SLOTS + 7].set(...[0, 1, 2, 3].map((n) => (pinto ? 0.5 : fract1((i * 7 + n * 3) * 0.381) < (gray || coat === 'bay' ? 0.1 : 0.28) ? 0.2 + 0.14 * fract1(i * 0.7 + n * 0.3) : 0)));
+      const F = FOALS[size], grown = F ? F.size : size;
       return {
-        i, size, mare: mare === undefined ? null : mare, x: 0, y: -500, z: 0, yaw: 0, pitch: 0, speed: 0, want: 0, course: 0,
+        ...this.body0(kinds.indexOf(F ? size : 'adult'), grown), stride: F ? F.stride : size, top: F ? F.top : TOP,
+        i, mare: mare === undefined ? null : mare, x: 0, y: -500, z: 0, yaw: 0, pitch: 0, speed: 0, want: 0, course: 0,
         pose: 'stand', was: 'stand', blend: 1, phase: Math.random(), idle: Math.random(), wait: 0, step: 0, turned: 0, turningTo: false, doing: rand(0, 8), grazing: true, swish: 0, swishing: 0, lag: 0,
-        slot: { x: 0, z: 0 }, avoid: 0, look: rand(0, 0.3), pace: rand(0.93, 1.07),
+        slot: { x: 0, z: 0 }, avoid: 0, look: rand(0, 0.3), pace: rand(0.95, 1.05),
+        foal: null, way: 0, side: i & 1 ? 1 : -1, stuck: 0, back: 0, prev: {},
       };
     });
+    for (const h of this.horses) if (h.mare !== null) this.horses[h.mare].foal = h;
+    // Sparky stands in the same kind of circles, a little fuller since his own legs move by physics
+    this.ghost = { ...this.body0(0, 1), c: new Float32Array((RING.n + 5) * 3).fill(-99), x: 0, z: 0, yaw: 0, pitch: 0, speed: 0, pose: 'stand', was: 'stand', blend: 1, pad: 0.07, mare: null };
+    this.fixes = { most: 0, held: 0, shoved: 0 }; this.away = { x: 0, z: 0 };
     this.geometry = made.geometry;
     this.textures = [made.points, made.normals];
     this.material = paint(made, uniformArray(data, 'vec4'));
@@ -347,6 +406,82 @@ export class Herd {
     for (const h of this.horses) this.pose(h, 'stand', 0);
     this.write();
     this.stats.ms = performance.now() - t0;
+  }
+
+  body0(kind, size) { return { kind, size, pad: 0, c: new Float32Array(RING.n * 3), reach: 0 }; }
+
+  /** Lays a horse's circles on the ground for where it stands, the way it faces and the pose it is in. */
+  lay(h) {
+    const A = this.circles[h.kind][h.was], B = this.circles[h.kind][h.pose], t = h.blend, c = h.c;
+    const s = Math.sin(h.yaw), k = Math.cos(h.yaw), cp = Math.cos(h.pitch), sp = Math.sin(h.pitch);
+    let reach = 0;
+    for (let n = 0; n < RING.n; n++) {
+      let r = lerp(A.r[n], B.r[n], t);
+      if (!r) { c[n * 3 + 2] = -99; continue; }
+      const lo = Math.min(A.lo[n], B.lo[n]), hi = Math.max(A.hi[n], B.hi[n]);
+      const at = ((RING.from + n * RING.step) * cp - (lo + hi) * 0.5 * sp) * h.size; // a slope tips the body along its length
+      r = (r + (hi - lo) * 0.5 * Math.abs(sp)) * h.size + h.pad;
+      c[n * 3] = h.x + s * at; c[n * 3 + 1] = h.z + k * at; c[n * 3 + 2] = r;
+      reach = Math.max(reach, Math.abs(at) + r);
+    }
+    h.reach = reach;
+  }
+
+  /** Sparky's circles: his trunk and tail as baked, then his neck and head wherever his own bones have them right now. */
+  layRider() {
+    const g = this.ghost, c = g.c, s = Math.sin(g.yaw), k = Math.cos(g.yaw);
+    this.lay(g);
+    if (!this.neck.every(Boolean)) return;
+    this.neck.forEach((bone, i) => { bone.updateWorldMatrix(true, false); this.at[i].setFromMatrixPosition(bone.matrixWorld); });
+    const [B, H, N] = this.at;
+    const run = this.circles[0].gallop, stand = this.circles[0].stand;
+    let reach = g.reach;
+    const put = (n, x, z, r) => { c[n * 3] = x; c[n * 3 + 1] = z; c[n * 3 + 2] = r; reach = Math.max(reach, Math.hypot(x - g.x, z - g.z) + r); };
+    for (let n = 0; n < 4 && g.speed > 4; n++) { // a running tail and hind legs stream farther out than standing ones
+      const at = RING.from + n * RING.step;
+      put(n, g.x + s * at, g.z + k * at, Math.max(run.r[n], stand.r[n]) + g.pad);
+    }
+    // three more circles up the neck, two down the head to the lips
+    [0.34, 0.29, 0.25, 0.23, 0.18].forEach((r, m) => {
+      const a = m < 3 ? B : H, b = m < 3 ? H : N, u = m < 3 ? m / 3 : (m - 3) * 1.15;
+      put(RING.n + m, lerp(a.x, b.x, u), lerp(a.z, b.z, u), r + g.pad);
+    });
+    g.reach = reach;
+  }
+
+  /** Daylight between two bodies, below 0 if they overlap; `away` is left pointing from a to b where they are closest. */
+  gap(a, b) {
+    const far = Math.hypot(b.x - a.x, b.z - a.z) - a.reach - b.reach;
+    if (far > 0.1) return far;
+    const A = a.c, B = b.c;
+    let best = 9, nx = b.x - a.x, nz = b.z - a.z;
+    for (let i = 0; i < A.length; i += 3) {
+      if (A[i + 2] < 0) continue;
+      for (let j = 0; j < B.length; j += 3) {
+        if (B[j + 2] < 0) continue;
+        const dx = B[j] - A[i], dz = B[j + 1] - A[i + 1], sum = A[i + 2] + B[j + 2], lim = best + sum;
+        if (lim <= 0 || dx * dx + dz * dz >= lim * lim) continue;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        best = d - sum; nx = dx; nz = dz;
+      }
+    }
+    // push apart along the line between their middles as well, or two long bodies only grind along each other
+    const d = Math.hypot(nx, nz) || 1, mx = b.x - a.x, mz = b.z - a.z, m = Math.hypot(mx, mz) || 1;
+    const x = nx / d + (mx / m) * 0.35, z = nz / d + (mz / m) * 0.35, l = Math.hypot(x, z) || 1;
+    this.away.x = x / l; this.away.z = z / l;
+    return best;
+  }
+
+  /** Whether a horse, where it is now, leaves daylight round every other wild horse (and Sparky, if asked). */
+  free(h, rider = false, least = LEAST) {
+    for (const o of this.horses) if (o !== h && this.gap(h, o) < least) return false;
+    return !rider || this.gap(h, this.ghost) >= least;
+  }
+
+  /** Moves a horse and its circles together. */
+  nudge(h, dx, dz) {
+    h.x += dx; h.z += dz;
+    for (let i = 0; i < h.c.length; i += 3) { h.c[i] += dx; h.c[i + 1] += dz; }
   }
 
   /** The middle of the band, or null before it is anywhere. */
@@ -376,17 +511,30 @@ export class Herd {
   settle(x, z) {
     this.center.x = x; this.center.z = z;
     this.heading = rand(-Math.PI, Math.PI);
+    const g = this.ghost, done = [];
+    this.layRider();
+    // mares first, so a foal can be stood beside hers
     for (const h of this.horses) {
       const mare = h.mare === null ? null : this.horses[h.mare];
-      for (let n = 0; n < 40; n++) {
-        const a = rand(0, TAU), r = mare ? rand(2, 3) : 3 + Math.sqrt(Math.random()) * 12;
-        h.x = (mare?.x ?? x) + Math.sin(a) * r; h.z = (mare?.z ?? z) + Math.cos(a) * r;
-        if (this.rough(h.x, h.z) < 0.3 && this.horses.every((o) => o === h || o.i > h.i || Math.hypot(o.x - h.x, o.z - h.z) > 3)) break;
-      }
-      h.yaw = h.course = this.heading + rand(-1.4, 1.4);
-      h.speed = h.want = 0; h.grazing = Math.random() < 0.75; h.doing = rand(1, 9); h.blend = 1;
+      h.speed = h.want = 0; h.grazing = Math.random() < 0.75; h.doing = rand(1, 9); h.blend = 1; h.stuck = h.back = 0;
       h.pose = h.was = h.grazing ? 'graze' : 'stand';
-      h.y = this.ground(h.x, h.z); h.pitch = this.slope(h);
+      for (let n = 0; n < 400; n++) {
+        const grow = n / 40;
+        if (mare && n < 200) {
+          h.side = n & 1 ? 1 : -1; h.yaw = mare.yaw;
+          const out = 1.1 + grow * 0.3;
+          h.x = mare.x + Math.cos(mare.yaw) * out * h.side; h.z = mare.z - Math.sin(mare.yaw) * out * h.side;
+        } else {
+          const a = rand(0, TAU), r = 2 + Math.sqrt(Math.random()) * (13 + grow * 3);
+          h.x = x + Math.sin(a) * r; h.z = z + Math.cos(a) * r;
+          h.yaw = this.heading + rand(-1.4, 1.4);
+        }
+        h.y = this.ground(h.x, h.z); h.pitch = this.slope(h);
+        this.lay(h);
+        if ((n > 300 || this.rough(h.x, h.z) < 0.3) && this.gap(h, g) > 1 && done.every((o) => this.gap(h, o) > (o === mare ? 0.15 : 0.5))) break;
+      }
+      h.course = h.yaw;
+      done.push(h);
     }
     this.placed = true; this.first = false;
     this.enter('graze');
@@ -435,6 +583,7 @@ export class Herd {
     this.timer = state === 'graze' ? rand(40, 110) : state === 'watch' ? 3.5 : 0;
     for (const h of this.horses) {
       h.lag = state === 'flee' ? rand(0, 0.5) : state === 'watch' ? rand(0.1, 1.4) : rand(0, 2.5); // not all at once
+      if (h.mare !== null) h.lag = this.horses[h.mare].lag; // a foal goes when its mother does
       h.slot.x = h.x - this.center.x; h.slot.z = h.z - this.center.z;
       const d = Math.hypot(h.slot.x, h.slot.z);
       if (d > 11) { h.slot.x *= 11 / d; h.slot.z *= 11 / d; }
@@ -464,7 +613,7 @@ export class Herd {
     this.timer -= dt;
     if (state !== 'flee' && ((near < 42 && v > 2.3) || (near < 75 && v > 7.8))) {
       this.heading = away + rand(-0.3, 0.3);
-      this.enter('flee', rand(150, 300), rand(10, 12.2));
+      this.enter('flee', rand(150, 300), rand(...FLEE));
       this.call();
     } else if (state !== 'flee' && near < 30 && !(state === 'roam' && this.shy)) {
       this.heading = away + rand(-0.4, 0.4);
@@ -508,7 +657,7 @@ export class Herd {
         const s = Math.sin(this.heading), k = Math.cos(this.heading);
         const ex = c.x + h.slot.x - h.x, ez = c.z + h.slot.z - h.z, ahead = ex * s + ez * k;
         const ease = this.state === 'roam' && this.gone > this.goal * 0.6 ? lerp(1, 0.45, (this.gone / this.goal - 0.6) / 0.4) : 1;
-        want = hold(this.cruise * ease * h.pace + hold(ahead * 0.18, -1.2, 1.6), 0.8, this.state === 'flee' ? 13 : 11);
+        want = hold(this.cruise * ease * h.pace + hold(ahead * 0.18, -1.2, 1.6), 0.8, this.state === 'flee' ? TOP : 11);
         course = this.heading + Math.atan2(ex * k - ez * s, 14 + Math.max(ahead, 0)); // one out in front eases off, never doubles back
         turning = hold(7 / Math.max(h.speed, 1), 0.7, 2.4);
       } else want = h.speed; // carry on until the news reaches this one, never brake to a stop first
@@ -538,21 +687,38 @@ export class Herd {
       if (h.step > 0) { h.step -= dt; want = 0.55; }
       turning = 0.9;
     }
-    if (mare && this.state !== 'watch') { // a foal stays at its mother's flank
-      const side = h.i & 1 ? 1.7 : -1.7, tx = mare.x + Math.cos(mare.yaw) * side - Math.sin(mare.yaw) * 0.6, tz = mare.z - Math.sin(mare.yaw) * side - Math.cos(mare.yaw) * 0.6;
-      const d = Math.hypot(tx - h.x, tz - h.z);
-      if (d > 1.2 || mare.speed > 0.3) {
+    if (this.state === 'flee' || this.state === 'roam') {
+      const s = Math.sin(this.heading), k = Math.cos(this.heading);
+      if (h.foal) { // a mare goes no faster than her foal can, and waits if it falls behind
+        const f = h.foal, late = (h.x - f.x) * s + (h.z - f.z) * k, sep = Math.hypot(h.x - f.x, h.z - f.z);
+        want = Math.min(want, f.top * 0.93, sep > 7 || (late > 0 && sep > 3) ? Math.max(0.8, f.speed - (sep - 3) * 0.8) : 99);
+      } else if (!mare) for (const o of this.horses) if (o.foal && h.lag <= 0) { // others may draw ahead, not away
+        const lead = (h.x - o.x) * s + (h.z - o.z) * k;
+        want = Math.min(want, Math.max(1, o.speed + (16 - lead) * 0.4));
+      }
+    }
+    if (mare && this.state !== 'watch') { // a foal runs at its mother's flank, on the side it is already on
+      const sy = Math.sin(mare.yaw), cy = Math.cos(mare.yaw), over = (h.x - mare.x) * cy - (h.z - mare.z) * sy;
+      if (Math.abs(over) > 0.8) h.side = Math.sign(over);
+      const out = this.abreast(mare, h) + 0.25, tx = mare.x + cy * h.side * out - sy * 0.1, tz = mare.z - sy * h.side * out - cy * 0.1;
+      const d = Math.hypot(tx - h.x, tz - h.z), on = (tx - h.x) * sy + (tz - h.z) * cy;
+      if (d > 0.7 || mare.speed > 0.3) {
         h.grazing = false;
-        course = d > 1.2 ? Math.atan2(tx - h.x, tz - h.z) : mare.yaw;
-        want = hold(mare.speed + (d - 0.8) * 0.6, 0, Math.max(mare.speed * 1.15, 3.5));
+        // close by, run alongside and drift toward the spot; far off, make straight for it
+        course = d > 4 || mare.speed < 0.3 ? Math.atan2(tx - h.x, tz - h.z) : mare.yaw + hold(Math.atan2((tx - h.x) * cy - (tz - h.z) * sy, 4), -0.6, 0.6);
+        // left behind it hurries; run on ahead it eases back toward her
+        want = mare.speed > 0.3 ? mare.speed + hold((d > 4 && on > -d * 0.5 ? d : on) * 0.7, -3, 3) : Math.min(1.6, d * 0.6);
         turning = 3;
       }
     }
+    [want, course, turning] = this.heed(h, want, course, turning);
+    if (h.back > 0) { h.back -= dt; want = -0.6; course = h.yaw + h.side * 0.5; turning = 0.8; } // boxed in: step back out
+    want = Math.min(want, h.top);
     h.course = course;
     if ((h.look -= dt) <= 0) { h.look = 0.3; if (want > 0.2) this.scout(h); else h.avoid = 0; }
     if (want > 0.2) course += h.avoid;
 
-    h.speed += hold(want - h.speed, -5 * dt, (this.state === 'flee' ? 4.5 : 2.2) * dt);
+    h.speed = Math.min(h.top, h.speed + hold(want - h.speed, -6 * dt, (this.state === 'flee' || want > h.speed + 3 ? 5 : 2.2) * dt));
     const turn = hold(turnTo(course - h.yaw), -turning * dt, turning * dt);
     h.yaw = turnTo(h.yaw + turn);
     h.turned = Math.abs(turn) / dt;
@@ -560,33 +726,141 @@ export class Herd {
     h.z += Math.cos(h.yaw) * h.speed * dt;
 
     // trunks push them aside
-    if (this.trees && h.speed > 0.05) {
-      const hits = this.trees.blockers(h.x, h.z, 0.8 * h.size, this.hits);
+    const reach = (Math.abs(h.speed) + 2) * dt; // no push is longer than a horse could step
+    if (this.trees) for (const ahead of [0, 1.15 * h.size]) { // body and head both
+      const fx = Math.sin(h.yaw) * ahead, fz = Math.cos(h.yaw) * ahead, wide = (ahead ? 0.3 : 0.8) * h.size;
+      const hits = this.trees.blockers(h.x + fx, h.z + fz, wide, this.hits);
       for (let i = 0; i < hits.length; i++) {
-        const t = hits[i], dx = h.x - t.x, dz = h.z - t.z, d = Math.hypot(dx, dz) || 1, push = t.r + 0.8 * h.size - d;
+        const t = hits[i], dx = h.x + fx - t.x, dz = h.z + fz - t.z, d = Math.hypot(dx, dz) || 1, push = Math.min(t.r + wide - d, reach);
         if (push > 0) { h.x += (dx / d) * push; h.z += (dz / d) * push; }
       }
     }
-    // back out of the water at once; ease out of the yard no faster than a horse could step
-    const wet = this.soak(h.x, h.z, 1.2);
+    // back out of the water and ease out of the yard, a step at a time
+    const wet = Math.min(this.soak(h.x, h.z, 1.2), reach * 2);
     if (wet > 0) { const w = land.pond(h.x + origin.x, h.z + origin.z), dx = h.x + origin.x - w.x, dz = h.z + origin.z - w.z, d = Math.hypot(dx, dz) || 1; h.x += (dx / d) * wet; h.z += (dz / d) * wet; }
     const dx = h.x + origin.x - YARD.x, dz = h.z + origin.z - YARD.z, d = Math.hypot(dx, dz) || 1, push = Math.min(YARD.r - d, (h.speed + 0.5) * dt);
     if (push > 0) { h.x += (dx / d) * push; h.z += (dz / d) * push; }
   }
 
-  /** No two share a spot, and none stands inside Sparky. */
-  apart() {
-    const H = this.horses, s = this.sparky;
-    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < H.length; i++) {
-      const a = H[i];
-      for (let j = i + 1; j < H.length; j++) {
-        const b = H[j], dx = b.x - a.x, dz = b.z - a.z, gap = 1.3 * (a.size + b.size), d2 = dx * dx + dz * dz;
-        if (d2 >= gap * gap) continue;
-        const d = Math.sqrt(d2) || 0.01, push = ((gap - d) / d) * 0.5;
-        a.x -= dx * push; a.z -= dz * push; b.x += dx * push; b.z += dz * push;
+  /** Room two bodies need side by side. */
+  abreast(a, b) {
+    const wide = (h) => { const P = this.circles[h.kind][h.speed > 4 ? 'gallop' : 'walk']; let r = 0; for (let n = 3; n < 8; n++) r = Math.max(r, P.r[n]); return r * h.size; };
+    return wide(a) + wide(b);
+  }
+
+  /** Looks ahead: where will everyone be at the closest moment? Ease off behind, steer wide, get out of a runner's way. */
+  heed(h, want, course, turning) {
+    const g = this.ghost, H = this.horses, dog = share.dog.value;
+    const pace = Math.max(h.speed, want, 0), vx = Math.sin(course) * pace, vz = Math.cos(course) * pace, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+    let steer = 0, limit = 99, hurry = 0, flee = 0, fled = 0;
+    for (let n = 0; n <= H.length + 1; n++) {
+      const rider = n === H.length, pup = n > H.length, o = rider ? g : pup ? null : H[n];
+      if (o === h || (pup && dog.y < -50)) continue;
+      const rx = (pup ? dog.x : o.x) - h.x, rz = (pup ? dog.z : o.z) - h.z, far = Math.hypot(rx, rz);
+      if (far > (rider ? 30 : 14)) continue;
+      const ox = pup ? 0 : Math.sin(o.yaw) * o.speed, oz = pup ? 0 : Math.cos(o.yaw) * o.speed, ux = ox - vx, uz = oz - vz;
+      const t = hold(-(rx * ux + rz * uz) / (ux * ux + uz * uz || 1), 0, rider ? 3 : 2), cx = rx + ux * t, cz = rz + uz * t;
+      const size = h.size + (pup ? 0.4 : o.size), kin = o && (o === h.foal || h.mare === o.i);
+      const side = kin ? this.abreast(h, o) + 0.1 : (rider ? 1.5 : 0.95) * size, long = (kin ? 1.3 : 2.1) * size;
+      // as this horse sees it: how far on and how far over, now and at the closest
+      const on = rx * fx + rz * fz, over = rx * fz - rz * fx, con = cx * fx + cz * fz, cover = cx * fz - cz * fx;
+      const near = Math.hypot(con / long, cover / side), now = Math.hypot(on / long, over / side);
+      if (rider && g.speed > 1.5 && Math.hypot(cx, cz) < 2.6 * size && rx * ux + rz * uz < 0) { // he is coming through
+        const dam = h.mare === null ? null : H[h.mare]; // off to the side of his line it is already on; a foal goes her way
+        const way = dam && Math.hypot(dam.x - h.x, dam.z - h.z) < 6 && dam.way ? dam.way : cx * Math.cos(g.yaw) - cz * Math.sin(g.yaw) > 0 ? -1 : 1;
+        h.way = way;
+        flee += g.yaw + way * 0.9; fled++;
+        hurry = Math.max(hurry, Math.min(h.top, g.speed * 0.9 + 2));
+        continue;
       }
-      const dx = a.x - s.x, dz = a.z - s.z, d = Math.hypot(dx, dz);
-      if (d < 2.8 && d > 0.01) { a.x = s.x + (dx / d) * 2.8; a.z = s.z + (dz / d) * 2.8; }
+      const close = Math.min(near, now);
+      if (close >= 1 || (h.foal === o && o)) continue;
+      const urge = 1 - close;
+      // the one behind gives way: it matches speed and keeps a length back
+      if (on > 0 && Math.abs(over) < side * 0.8 && !kin) limit = Math.min(limit, Math.max(0, (pup ? 0 : ox * fx + oz * fz) + (on - long * 0.8) * 0.9));
+      if (on > -long * 0.5) steer += (cover > 0 ? -1 : 1) * urge * (kin ? 0.5 : 1.2);
+      // standing too close: step off
+      if (pace < 0.3 && now < 0.8 && !kin) { flee += Math.atan2(-rx, -rz); fled++; hurry = Math.max(hurry, 0.6); }
+    }
+    if (hurry) return [Math.max(want, hurry), fled > 1 ? course + turnTo(flee / fled - course) : flee, hurry > 2 ? 3 : 1.2];
+    return [Math.min(want, limit), course + hold(steer, -1.1, 1.1), steer ? Math.max(turning, 1.6) : turning];
+  }
+
+  /**
+   * The hard rule: no two wild horses overlap, and none overlaps Sparky. Push apart a step at a time; a horse that still
+   * cannot be cleared keeps last frame's place, turn and pose, which were clear.
+   */
+  solve(dt, stride) {
+    const H = this.horses, g = this.ghost, N = this.away;
+    this.layRider();
+    for (const h of H) { // a push may add a little to its own step, and the two together never beat a flat-out stride
+      this.lay(h); h.wx = h.x; h.wz = h.z; h.held = false;
+      h.most = Math.min(TOP * dt, Math.hypot(h.x - h.prev.x, h.z - h.prev.z) + PUSH * dt);
+    }
+    const shove = (h, dx, dz) => {
+      const x = h.x + dx - h.prev.x, z = h.z + dz - h.prev.z, k = Math.min(1, h.most / (Math.hypot(x, z) || 1));
+      this.nudge(h, h.prev.x + x * k - h.x, h.prev.z + z * k - h.z);
+    };
+    const dog = share.dog.value;
+    if (dog.y > -50) for (const h of H) { // the dog gets a little room too
+      const dx = h.x - dog.x, dz = h.z - dog.z, d = Math.hypot(dx, dz), room = 0.9 * h.size + 0.3;
+      if (d < room && d > 0.01) shove(h, (dx / d) * Math.min(room - d, 2 * dt), (dz / d) * Math.min(room - d, 2 * dt));
+    }
+    for (let pass = 0; pass < 10; pass++) {
+      let moved = false;
+      for (let i = 0; i < H.length; i++) {
+        const a = H[i];
+        for (let j = i + 1; j < H.length; j++) {
+          const b = H[j], d = this.gap(a, b);
+          if (d >= CLEAR) continue;
+          const push = (CLEAR - d) * 0.55;
+          shove(a, -N.x * push, -N.z * push); shove(b, N.x * push, N.z * push); moved = true;
+        }
+        const d = this.gap(g, a);
+        if (d < CLEAR) { shove(a, N.x * (CLEAR - d), N.z * (CLEAR - d)); moved = true; }
+      }
+      if (!moved) break;
+    }
+    const stay = (h) => { const p = h.prev; h.x = p.x; h.z = p.z; h.yaw = p.yaw; h.pitch = p.pitch; h.pose = p.pose; h.was = p.was; h.blend = p.blend; h.held = true; this.lay(h); };
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < H.length; i++) for (let j = i + 1; j < H.length; j++) {
+        const a = H[i], b = H[j];
+        if ((a.held && b.held) || this.gap(a, b) >= LEAST) continue;
+        if (!a.held) stay(a);
+        if (!b.held) stay(b);
+        again = true;
+      }
+    }
+    // Sparky goes where he is ridden: a horse he touches steps aside if it has room, and if not he is stopped against it
+    for (let pass = 0; pass < 6; pass++) {
+      let touching = false;
+      for (const h of H) {
+        if (this.gap(g, h) >= LEAST) continue;
+        touching = true;
+        const d = this.gap(g, h), x = h.x, z = h.z;
+        shove(h, N.x * (CLEAR - d), N.z * (CLEAR - d));
+        if (this.free(h, true)) continue;
+        this.nudge(h, x - h.x, z - h.z);
+        const left = this.gap(g, h), sx = -N.x * (CLEAR - left), sz = -N.z * (CLEAR - left);
+        stride.shift?.(sx, sz);
+        if (this.own) { this.own.position.x += sx; this.own.position.z += sz; this.own.updateMatrixWorld(true); }
+        for (let i = 0; i < g.c.length; i += 3) { g.c[i] += sx; g.c[i + 1] += sz; }
+        g.x += sx; g.z += sz; this.sparky.x += sx; this.sparky.z += sz;
+        this.fixes.shoved++;
+      }
+      if (!touching) break;
+    }
+    for (const h of H) {
+      const p = h.prev, fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+      const fixed = Math.hypot(h.x - h.wx, h.z - h.wz), went = (h.x - p.x) * fx + (h.z - p.z) * fz, step = Math.hypot(h.x - p.x, h.z - p.z);
+      this.fixes.most = Math.max(this.fixes.most, fixed);
+      if (h.held) { this.fixes.held++; h.speed *= 0.85; } else if (fixed > 0.002 && h.speed > 0) h.speed = Math.min(h.speed, Math.max(0, went / dt) + 2 * dt);
+      h.stuck = h.held ? h.stuck + dt : Math.max(0, h.stuck - dt * 0.5);
+      if (h.stuck > 0.4) { h.stuck = 0; h.back = rand(0.6, 1.4); h.side = -h.side; }
+      // the legs move by the ground really covered, so a slowed or pushed horse does not skate
+      h.went = went < -0.001 ? -step : step;
+      h.y = this.ground(h.x, h.z);
     }
   }
 
@@ -594,21 +868,26 @@ export class Herd {
   pose(h, name, dt) {
     if (name !== h.pose && h.blend >= 1) { h.was = h.pose; h.pose = name; h.blend = 0; }
     h.blend = Math.min(1, h.blend + dt / (MOVING[h.pose] && MOVING[h.was] ? 0.3 : h.speed > 0.5 ? 0.2 : 0.7)); // quick once under way, so hooves do not slide
+  }
+
+  /** Moves the rhythm on: beats a second are the speed over the length of this horse's step in this gait. */
+  beat(h, dt) {
     const moving = MOVING[h.pose] ? h.pose : MOVING[h.was] ? h.was : null;
     if (moving) {
-      const g = this.gaits[moving === 'forage' ? 'walk' : moving], cycle = g.speed * g.T * h.size;
-      const pace = Math.max(h.speed, Math.min(0.6, h.turned * 0.8)); // turning on the spot still takes steps
-      h.phase = fract1(h.phase + (pace * dt) / cycle);
+      const g = this.gaits[moving === 'forage' ? 'walk' : moving], cycle = g.speed * g.T * h.stride;
+      const turn = Math.min(0.6, (h.held ? 0 : h.turned) * 0.8) * dt; // turning on the spot still takes steps
+      h.phase = fract1(h.phase + (Math.abs(h.went) > turn ? h.went : turn) / cycle);
     }
     h.idle = fract1(h.idle + dt / (PERIOD[h.pose] ?? 6));
   }
 
   choose(h) {
-    const v = h.speed, was = h.pose;
+    // short legs change gait at lower speeds
+    const v = Math.abs(h.speed), was = h.pose, k = Math.sqrt(h.stride);
     if (v > 0.12 || (h.turned > 0.25 && !h.grazing)) {
-      if (v > (was === 'gallop' ? 7.6 : 8.4)) return 'gallop';
-      if (v > (was === 'canter' || was === 'gallop' ? 4.3 : 4.9)) return 'canter';
-      if (v > (was === 'trot' || was === 'canter' ? 1.9 : 2.2)) return 'trot';
+      if (v > k * (was === 'gallop' ? 7.6 : 8.4)) return 'gallop';
+      if (v > k * (was === 'canter' || was === 'gallop' ? 4.3 : 4.9)) return 'canter';
+      if (v > k * (was === 'trot' || was === 'canter' ? 1.9 : 2.2)) return 'trot';
       return h.grazing && this.state === 'graze' ? 'forage' : 'walk';
     }
     if (this.state === 'watch' && h.lag <= 0) return 'alert';
@@ -624,15 +903,25 @@ export class Herd {
       D[o + 1].set(h.size, h.pitch, h.speed, h.swish);
       for (let k = 0; k < 2; k++) {
         const name = k ? h.pose : h.was, P = this.poses[name], f = (MOVING[name] ? h.phase : h.idle) * P.frames, i = Math.floor(f) % P.frames;
-        D[o + 2 + k].set(P.start + i, P.start + ((i + 1) % P.frames), f - Math.floor(f), h.blend);
+        const at = h.kind * this.rows + P.start;
+        D[o + 2 + k].set(at + i, at + ((i + 1) % P.frames), f - Math.floor(f), h.blend);
       }
     }
+  }
+
+  /** Where Sparky is and how much of the ground he takes up. */
+  rider(dt, stride) {
+    const g = this.ghost, p = stride.place, v = Math.abs(stride.speed);
+    g.x = p.x; g.z = p.z; g.yaw = stride.yaw; g.speed = v;
+    const name = v > 7.6 ? 'gallop' : v > 4.3 ? 'canter' : v > 1.9 ? 'trot' : v > 0.12 ? 'walk' : stride.graze > 0.1 ? 'graze' : 'stand';
+    this.pose(g, name, dt);
   }
 
   /** One frame. `stride` is Sparky's: place, yaw and speed. */
   update(dt, stride) {
     const p = stride.place, s = this.sparky;
     s.x = p.x; s.z = p.z; s.yaw = stride.yaw;
+    Object.assign(this.ghost, { x: p.x, z: p.z, yaw: stride.yaw });
     if (this.warm) this.warm--; // drawn once, buried, so the shader is built while loading
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.05);
@@ -651,13 +940,19 @@ export class Herd {
     }
     this.mind(dt, stride);
     const H = this.horses;
-    for (let i = 0; i < H.length; i++) this.go(H[i], dt);
-    this.apart();
+    this.rider(dt, stride);
+    for (const h of H) { const p = h.prev; p.x = h.x; p.z = h.z; p.yaw = h.yaw; p.pitch = h.pitch; p.pose = h.pose; p.was = h.was; p.blend = h.blend; }
+    for (let i = 0; i < H.length; i++) {
+      const h = H[i];
+      this.go(h, dt);
+      this.pose(h, this.choose(h), dt);
+      h.pitch += (this.slope(h) - h.pitch) * Math.min(1, 8 * dt);
+    }
+    this.solve(dt, stride);
     let x = 0, z = 0, v = 0, n = 0, sx = 0, sz = 0;
     for (let i = 0; i < H.length; i++) {
       const h = H[i];
-      this.pose(h, this.choose(h), dt);
-      h.pitch += (this.slope(h) - h.pitch) * Math.min(1, 8 * dt);
+      this.beat(h, dt);
       // a swish of the tail now and then
       if ((h.swishing -= dt) < -h.wait) { h.swishing = rand(0.6, 1.8); h.wait = rand(2, 12); }
       h.swish += ((h.swishing > 0 && h.speed < 1 ? 1 : 0) - h.swish) * Math.min(1, 4 * dt);
