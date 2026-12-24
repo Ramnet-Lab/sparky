@@ -54,7 +54,7 @@ const HORSE = { low: { shells: 3, strands: 0.6, coatHairs: touch ? 40000 : 70000
 const DOG = { low: { shells: 2, hairs: touch ? 18000 : 30000, light: true }, medium: { shells: 3, hairs: 80000 }, high: { shells: 4, hairs: 160000 } }[tier];
 const SILK = { low: { hairs: touch ? 9000 : 15000, locks: touch ? 2600 : 3600 }, medium: { hairs: 40000, locks: 6000 }, high: { hairs: 70000, locks: 9000 } }[tier]; // his hair is long, so locks do most of the covering
 const SHARP = { low: touch ? 1.3 : 1.5, medium: 1.5, high: 2 }[tier];
-let sharp = saved('sharp') === 'full', frames = ['30', '60', 'most'].includes(saved('frames')) ? saved('frames') : 'auto'; // what she asked for in the settings
+let sharp = saved('sharp') === 'full', frames = ['30', '60', ...(touch ? ['most'] : [])].includes(saved('frames')) ? saved('frames') : 'auto'; // what she asked for in the settings
 const sharpest = () => (sharp ? Math.min(devicePixelRatio, 3) : Math.min(devicePixelRatio, SHARP));
 let ratio = ask.has('dpr') ? +ask.get('dpr') : sharpest();
 let topRatio = ratio;
@@ -411,11 +411,11 @@ function pick(box, items, current, use) {
 }
 function picks() {
   pick('pick-view', Object.entries(VIEWS).map(([k, v]) => [k, v.name]), eye.view, (v) => setView(v, false));
-  pick('pick-hour', Object.keys(HOURS).map((k) => [k, k]), hour, (h) => { hour = h; saved('hour', h); sky.setHour(HOURS[h]); picks(); });
+  pick('pick-hour', Object.keys(HOURS).map((k) => [k, k.split(' ')[0]]), hour, (h) => { hour = h; saved('hour', h); sky.setHour(HOURS[h]); picks(); });
   pick('pick-quality', [['auto', 'Automatic'], ['low', 'Light'], ['medium', 'Fine'], ['high', 'Finest']], TIERS.includes(chosen) ? chosen : 'auto', (v) => { saved('quality', v === 'auto' ? null : v); saved('fits', null); location.reload(); });
   const name = { low: 'Light', medium: 'Fine', high: 'Finest' }[tier];
   $('tier').textContent = `${TIERS.includes(chosen) ? `You picked ${name}.` : `Automatic uses ${name} on this device.`}${touch ? ' Fine and Finest look better, but warm the device and use more battery.' : ''}`;
-  pick('pick-frames', [['auto', 'Automatic'], ['30', '30'], ['60', '60'], ['most', 'Highest']], frames, (v) => { frames = v; saved('frames', v === 'auto' ? null : v); picks(); });
+  pick('pick-frames', [['auto', 'Automatic'], ['30', '30'], ['60', '60'], ...(touch ? [['most', 'Highest']] : [])], frames, (v) => { frames = v; saved('frames', v === 'auto' ? null : v); picks(); });
   $('pace').textContent = `${touch ? 'Automatic stops at 60 to stay cool.' : 'Automatic goes as high as your screen does.'} 30 saves the most battery.`;
   pick('pick-sharp', [['auto', 'Automatic'], ['full', 'Full']], sharp ? 'full' : 'auto', (v) => { sharp = v === 'full'; saved('sharp', sharp ? v : null); ratio = topRatio = sharpest(); picks(); });
 }

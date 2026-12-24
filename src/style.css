@@ -124,7 +124,7 @@ h2{margin:0;font-size:26px;font-weight:750;letter-spacing:-.01em}
 fieldset{border:0;margin:0 0 22px;padding:0}
 legend{padding:0;margin-bottom:8px;font-weight:650;color:var(--sand)}
 .pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-#pick-hour{grid-template-columns:1.05fr 1.25fr .85fr}#pick-hour button{padding:6px 4px;white-space:nowrap;font-size:15.5px}
+#pick-hour,#pick-frames:not(:has(:nth-child(4))){grid-template-columns:repeat(3,minmax(0,1fr))}#pick-hour button,#pick-frames button{padding:6px 4px;white-space:nowrap}
 .pick button,.row button{min-height:48px;padding:6px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--umber-2);font-size:16px;line-height:1.2}
 .pick button[aria-pressed=true]{background:var(--sand);border-color:var(--sand);color:var(--umber);font-weight:650}
 #tier,.about{margin:8px 0 0;font-size:14px;color:var(--sand)}
