@@ -100,6 +100,23 @@ export class Path {
     return over;
   }
 
+  /** Meters from (x, z) along a heading to the nearest standing rail, or Infinity. */
+  rail(x, z, heading, far = 14) {
+    const sx = Math.sin(heading), sz = Math.cos(heading), air = 0.2;
+    let best = Infinity;
+    for (const b of this.close) {
+      if (!b.rail || b.rail.down) continue;
+      let lo = 0, hi = far;
+      for (const [p, s, c, h] of [[x, sx, b.x, b.hx + air], [z, sz, b.z, b.hz + air]]) {
+        if (Math.abs(s) < 1e-6) { if (Math.abs(p - c) > h) hi = -1; continue; }
+        const a = (c - h - p) / s, d = (c + h - p) / s;
+        lo = Math.max(lo, Math.min(a, d)); hi = Math.min(hi, Math.max(a, d));
+      }
+      if (lo <= hi) best = Math.min(best, (lo + hi) / 2);
+    }
+    return best;
+  }
+
   /** Bends a wish to what is possible. Returns [speed, course]. */
   guide(stride, speed, course) {
     const { x, z } = stride.place, far = 3 + stride.speed * 1.5, long = Math.max(far, halt(stride.speed) + 2);

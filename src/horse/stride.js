@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { Leap } from './leap.js';
 
 /**
  * Moves Sparky by physics. He is a 450 kg body that only gravity and the hooves on the ground can move.
@@ -67,6 +68,7 @@ const TRUNK = {
   gallop: { tuck: 0.1, gather: 0.95, level: 0.85, sway: 0.05, roll: 0.03, brace: 7.5, calm: 0.4, nod: 0, reach: 0.13 },
 };
 const BACK = [['spine003', 0.55], ['spine004', 0.28], ['spine005', 0.17]]; // where the back bends, loin first
+const STILL = { rise: 0, pitch: 0, yaw: 0 };
 const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), FORE = new THREE.Vector3(0, 0, 1);
 const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3(), at = new THREE.Vector3(), goal = new THREE.Vector3(), wish = new THREE.Vector3(), target = new THREE.Vector3(), miss = new THREE.Vector3(), spot = new THREE.Vector3(), turned = new THREE.Quaternion();
 const q = new THREE.Quaternion(), pq = new THREE.Quaternion(), keep = new THREE.Quaternion(), roll = new THREE.Quaternion(), M = new THREE.Matrix3(), IN = new THREE.Matrix4();
@@ -148,6 +150,8 @@ export class Stride {
         at: new THREE.Vector3(tip.x, 0, tip.z),
       };
     });
+    this.side2 = X; this.facing2 = Z;
+    this.leap = new Leap(this); // up on his hind legs, and over fences
   }
 
   /** Mean of a gait property over the current blend; standing borrows from the walk. */
@@ -168,12 +172,13 @@ export class Stride {
   /** The scene has slid under him by this much. */
   shift(dx, dz) {
     this.place.x += dx; this.place.z += dz;
-    for (const leg of this.legs) { leg.at.x += dx; leg.at.z += dz; }
+    for (const leg of this.legs) for (const p of [leg.at, leg.leap?.from, leg.leap?.home]) if (p) { p.x += dx; p.z += dz; }
   }
 
   /** Puts him square on a new spot, standing. */
   put(x, z, yaw) {
     this.place.set(x, this.ground(x, z), z);
+    this.leap.done(); this.lift.y = this.lift.v = this.rock.a = this.rock.v = 0;
     this.yaw = yaw; this.turning = this.speed = 0;
     for (const leg of this.legs) { leg.fresh = leg.down = true; leg.ready = false; leg.yaw = leg.from = leg.was = yaw; }
   }
@@ -184,9 +189,11 @@ export class Stride {
     this.steer(dt, course);
     const parts = Math.max(1, Math.ceil(dt * 110));
     for (let i = 0; i < parts; i++) {
-      this.choose(dt / parts, wanted);
-      this.footing(dt / parts);
-      this.push(dt / parts, wanted);
+      if (!this.leap.on || !this.leap.step(dt / parts, wanted)) {
+        this.choose(dt / parts, wanted);
+        this.footing(dt / parts);
+        this.push(dt / parts, wanted);
+      }
       this.swingNeck(dt / parts);
     }
     this.solid?.(); // trees and walls
@@ -197,7 +204,7 @@ export class Stride {
   steer(dt, course) {
     const off = course === null ? 0 : Math.atan2(Math.sin(course - this.yaw), Math.cos(course - this.yaw)), v = this.speed;
     const most = Math.min(0.35 + 0.7 * v, 1.7, 5.2 / Math.max(v, 0.5)); // rad/s
-    const grip = this.airborne ? 0 : 1, wish = course === null ? 0 : clamp(off * 2.4, -most, most);
+    const grip = this.airborne || this.leap.kind === 'rear' ? 0 : 1, wish = course === null ? 0 : clamp(off * 2.4, -most, most);
     this.turning += clamp((wish - this.turning) * 6, -5, 5) * grip * dt;
     this.yaw += this.turning * dt;
     this.facing.setFromAxisAngle(UP, this.yaw);
@@ -236,7 +243,7 @@ export class Stride {
   /** Bends his back: the loin rounds and opens, the hips swing, and the shoulders ride steadier than the croup. */
   flex() {
     const { loin, parts } = this.back, hold = parts.at(-1).bone, p = this.phase;
-    let tuck = 0, level = 0, sway = 0, roll_ = 0;
+    let tuck = this.leap.on ? this.leap.round : 0, level = 0, sway = 0, roll_ = 0;
     for (const [n, w] of Object.entries(this.blend)) {
       const t = TRUNK[n]; level += w * t.level;
       if (n === 'stand') continue;
@@ -265,14 +272,14 @@ export class Stride {
   /** Turns neck and head on top of whatever the gait does with them. */
   bearing() {
     const c = this.carry, free = 1 - Math.min(1, this.bow.a), nod = -this.trunk('nod') * Math.cos(2 * TURN * (this.phase - 0.29)) * Math.min(1, this.scale);
-    const lift = (c.a + nod) * free, reach = this.trunk('reach') * free; // up is positive
+    const lift = (c.a + nod) * free, reach = this.trunk('reach') * free, own = this.leap.on ? this.leap.neck() : STILL; // up is positive
     for (const n of this.neck) {
       const { bone } = n;
       n.own.copy(bone.quaternion);
       bone.parent.getWorldQuaternion(pq);
       a.copy(UP).applyQuaternion(this.root.quaternion);
-      q.setFromAxisAngle(a, (this.gaze.yaw + this.toss.yaw) * n.turn).multiply(roll.setFromAxisAngle(Z, this.toss.roll * n.turn));
-      keep.setFromAxisAngle(X, (this.bow.a * 2.05 - this.toss.rise) * n.dip + this.toss.pitch * n.turn - (n.dip === -0.35 ? this.chin + c.poll * free + nod * -0.35 + reach * 0.9 : n.swing * lift - n.swing * reach));
+      q.setFromAxisAngle(a, (this.gaze.yaw + this.toss.yaw + own.yaw) * n.turn).multiply(roll.setFromAxisAngle(Z, this.toss.roll * n.turn));
+      keep.setFromAxisAngle(X, (this.bow.a * 2.05 - this.toss.rise - own.rise) * n.dip + (this.toss.pitch + own.pitch) * n.turn - (n.dip === -0.35 ? this.chin + c.poll * free + nod * -0.35 + reach * 0.9 : n.swing * lift - n.swing * reach));
       bone.quaternion.premultiply(q.multiply(keep).multiply(pq).premultiply(pq.invert()));
     }
   }
@@ -290,6 +297,10 @@ export class Stride {
       }
     } else if (this.gait !== 'stand' && this.speed > hi) this.gait = GAIT[i + 1][0];
     else if (i > 0 && this.speed < lo && (this.gait !== 'walk' || wanted < 0.15)) this.gait = GAIT[i - 1][0];
+    this.mix(dt);
+  }
+
+  mix(dt) {
     const rate = dt / (this.gait === 'stand' ? 0.35 : 0.9 * this.gaits[this.gait].T);
     let rest = 0;
     for (const n of Object.keys(this.blend)) {
@@ -366,10 +377,10 @@ export class Stride {
     leg.t = leg.start = (clamp(leg.s - 1, 0, 0.15) * leg.duty) / (1 - leg.duty); // a leg held past its time is already on its way
   }
 
-  /** Newton's second law for his height, his rocking and his speed. Forces are in body weights. */
-  push(dt, wanted) {
-    const inertia = this.gyration ** 2 / GRAVITY, rate = this.speed / this.stride, h = 1 / 48;
-    let y = 0, vy = 0, ay = 0, n = 0, vn = 0, an = 0; // the balanced stride he aims for
+  /** The balanced stride he aims for at this moment of it: height, nose up, and how fast each changes. */
+  wave() {
+    const rate = this.speed / (this.stride || 1), h = 1 / 48;
+    let y = 0, vy = 0, ay = 0, n = 0, vn = 0, an = 0;
     for (const [name, k] of Object.entries(this.blend)) {
       if (name === 'stand') continue;
       const g = this.gaits[name], p = this.phase;
@@ -379,6 +390,12 @@ export class Stride {
       n += k * a1; vn += (k * (a2 - a0) * rate) / (2 * h); an += (k * (a2 - 2 * a1 + a0) * rate * rate) / (h * h);
     }
     this.ref.y = y; this.ref.a = n;
+    return [y, vy, ay, n, vn, an];
+  }
+
+  /** Newton's second law for his height, his rocking and his speed. Forces are in body weights. */
+  push(dt, wanted) {
+    const inertia = this.gyration ** 2 / GRAVITY, wave = this.wave(), [, vy, ay, , vn, an] = wave, y = wave[0] + this.leap.ask.y, n = wave[3] + this.leap.ask.a;
     const held = this.legs.filter((l) => l.down), still = this.blend.stand ?? 0;
     this.airborne = !held.length;
     // what his weight, and staying upright, ask of the legs that are on the ground
@@ -446,12 +463,13 @@ export class Stride {
     this.flex();
     this.bearing();
     this.root.updateMatrixWorld(true);
-    for (const leg of this.legs) { if (leg.down) leg.s = this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
+    for (const leg of this.legs) { if (leg.down) leg.s = leg.leap ? 0.5 : this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
     this.settle();
   }
 
   /** Puts a leg where the stride wants it, `s` along the ground or `t` through the air, already fitted to the real ground. */
   aim(leg, s, t) {
+    if (leg.leap) { this.leap.aim(leg); goal.copy(leg.at); return; }
     let ends = LANDS; // how high the hoof would be left at the end of its swing
     const mixed = Math.min(1, 4 * (1 - Math.max(...Object.values(this.blend))));
     if (!leg.down && t > 0.6 && mixed) { this.shape(leg, s, 1); ends += mixed * (this.balanced(leg, goal).y - this.place.y - LANDS); } // two gaits at once can leave it anywhere
@@ -511,7 +529,7 @@ export class Stride {
     const T = this.mean((g) => g.T), haste = !leg.down && (this.falling || leg.t > 1.04) ? 2 : 1, pull = clamp(PULL / T, 18, 44) * haste, ease = Math.exp(-pull * dt), P = leg.parts, strong = (STRENGTH / T ** 2) * dt * haste ** 2; // catching himself, he throws the leg down as hard as he can
     const switched = leg.switched && leg.ready;
     if (switched) { // how the part of the stride it now follows was moving a moment ago
-      if (!leg.down) { leg.gap.set(0, 0, 0); this.aim(leg, leg.s, leg.start); leg.gap.copy(leg.at).sub(goal).addScaledVector(Z, this.speed * leg.up); leg.gap.y = 0; } // how far from the stride's own lift-off spot it left the ground
+      if (!leg.down && !leg.leap) { leg.gap.set(0, 0, 0); this.aim(leg, leg.s, leg.start); leg.gap.copy(leg.at).sub(goal).addScaledVector(Z, this.speed * leg.up); leg.gap.y = 0; } // how far from the stride's own lift-off spot it left the ground
       this.aim(leg, leg.s - (this.speed * dt) / (leg.sweep * this.scale), leg.t - dt / leg.air);
       P.forEach((bone, i) => leg.aim[i].copy(bone.quaternion));
     }
@@ -600,6 +618,7 @@ export class Stride {
 
   /** Keeps a passing hoof clear of the ground, and turns it into a fixed spot when it touches down. */
   plant(leg) {
+    if (leg.leap) { if (!leg.down) this.leap.meet(leg); return; }
     if (leg.down) {
       if (leg.missed > 0.004) this.raise(leg); // out of reach: it lifts, it never drags
       return;

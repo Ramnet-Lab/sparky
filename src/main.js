@@ -91,6 +91,8 @@ const path = new Path(barn.blockers, { blockers: (x, z, r, out) => { trees.block
 path.crash = barn.fence.arm(dust, sound);
 stride.put(START.x, START.z, 0);
 stride.solid = () => { if (opening.go) path.keep(stride); };
+stride.under = (a) => stride.leap.under(a); // how much air there is below him, while he is over a fence
+stride.leap.hurdle = () => path.rail(stride.place.x, stride.place.z, stride.yaw);
 onShift((dx, dz) => { stride.shift(dx, dz); horse.sim.origin.x += dx; horse.sim.origin.z += dz; });
 const input = new Input(renderer.domElement, $('stick')), eye = new Eye(camera, ground), lesson = new Lesson(input);
 eye.blocked = (x, z, h, far) => path.clear(x, z, h, far);
@@ -149,9 +151,10 @@ stride.onHoof = (leg) => {
     dust.splash(leg.at, leg.at.y + depth, stride.speed, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
     return;
   }
+  const down = stride.leap.on ? 0.42 : 0; // he comes down from a height
   const dirt = bare(wx, wz) > 0.5 || (Math.abs(wx) < 6.5 && wz < 0 && wz > -20);
-  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: clamp(0.25 + stride.speed * 0.065, 0, 1), speed: stride.speed, fore: !leg.k, at: stride.place });
-  if (damp(wx, wz) < 0.05 && stride.speed > (dirt ? 1 : 5)) dust.kick(leg.at, stride.speed, dirt ? 1 : 0, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
+  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: clamp(0.25 + down + stride.speed * 0.065, 0, 1), speed: stride.speed + down * 8, fore: !leg.k, at: stride.place });
+  if (damp(wx, wz) < 0.05 && stride.speed + down * 8 > (dirt ? 1 : 5)) dust.kick(leg.at, stride.speed + down * 8, dirt ? 1 : 0, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
 };
 
 // ------------------------------------------------------------------ light and lens
@@ -230,7 +233,7 @@ function toBarn() {
 const idle = { t: 0, next: 7, until: 0, look: 0, lookFor: 0 };
 function mind(dt) { // standing while she watches: he helps himself to grass, or to the water in front of him
   if (will.on || brushingHim()) return;
-  if (stride.speed > 0.2 || reins()) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
+  if (stride.speed > 0.2 || reins() || stride.leap.on) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
   else {
     idle.t += dt;
     const x = stride.place.x, z = stride.place.z, sin = Math.sin(stride.yaw), cos = Math.cos(stride.yaw);
@@ -255,6 +258,33 @@ function call(kind = 'nicker') { // he lifts his head and looks round at you
   habits.say(kind);
   if (kind === 'whinny') herd.answer();
 }
+
+// ------------------------------------------------------------------ up on his hind legs, or over a fence
+let eager = 0; // seconds he goes on trying: his head may be in the grass, or his feet still coming to rest
+function leap() {
+  if (!opening.go || paused || walker.on || $('menu').open) return;
+  if (will.on) will.stop();
+  if (brush.held) brush.drop();
+  hand.lift();
+  for (const a of pack) if (a.dog.called) whistle(a); // no small dog under his hooves
+  quiet = 0; eager = 1.4;
+  Object.assign(idle, { t: 0, next: 9, until: 0, lookFor: 0 }); stride.graze = stride.glance = 0; habits.set('none'); habits.wet = false;
+}
+function leaping(dt) {
+  if (eager > 0) {
+    eager -= dt;
+    const going = input.size > 0 || stride.speed > 0.5;
+    if (going ? stride.leap.jump() : stride.bow.a < 0.25 && stride.leap.rear()) eager = 0;
+  }
+  const word = input.size > 0 || stride.speed > 0.5 ? 'Jump' : 'Rear up', label = $('leap').lastElementChild;
+  if (label.textContent !== word) label.textContent = word;
+}
+stride.leap.onUp = (what, how) => {
+  lesson.did.leap = 1;
+  if (what === 'rear' ? how.name !== 'again' && Math.random() < 0.65 : Math.random() < 0.2) { habits.say(what === 'rear' ? 'whinny' : 'snort'); if (what === 'rear') herd.answer(); }
+};
+$('leap').onpointerdown = (e) => { e.preventDefault(); leap(); }; // at once, and with the other thumb still on the stick
+$('leap').onclick = (e) => { if (!e.detail) leap(); }; // from a keyboard
 
 // ------------------------------------------------------------------ left alone long enough, he goes his own way until someone takes the reins
 const HANDS_OFF = 20; // seconds of nobody riding, brushing or petting him
@@ -338,6 +368,8 @@ function framing(dt) {
   if (brush.held) return groom.t < 1.6 ? { yaw: groom.side ??= stride.yaw + (Math.sin(eye.yaw - stride.yaw) < 0 ? -1 : 1) * 1.45, world: true, now: true, pitch: 0.1, far: back, up: 1.02, ahead: camera.aspect < 1 ? 0.26 : 0.02, fov: 44, follow: 0 } : { pitch: 0.1, far: back, up: 1.02, ahead: camera.aspect < 1 ? 0.26 : 0.02, fov: 44, follow: 0 };
   groom.side = undefined;
   if (eye.view === 'back' || eye.view === 'free' && !will.on || paused) return null;
+  if (stride.leap.kind === 'rear' && (rearSide || eye.idle > 0.8)) { rearSide ||= Math.sin(eye.yaw - stride.yaw) < 0 ? -1 : 1; return { yaw: rearSide * Math.min(Math.abs(near(eye.yaw - stride.yaw)), 1.85), now: true, pitch: 0.06, far: 5.2, up: 1.4, ahead: 0.35, fov: 44, follow: 0 }; } // round to where he can be seen
+  rearSide = 0;
   const busy = habits.act !== 'none' && stride.speed < 0.2;
   if (busy) shotSide ??= Math.sin(Math.atan2(share.sun.value.x, share.sun.value.z) - stride.yaw) < 0 ? -1 : 1; // the side the sun is on
   else shotSide = null;
@@ -345,7 +377,7 @@ function framing(dt) {
   if (will.on && will.doing === 'visit' && stride.speed < 0.4) return { yaw: Math.PI - 0.5, pitch: 0.12, far: 6, up: 1.5, ahead: 0.9, fov: 38, follow: 0 };
   return null;
 }
-let shotSide = null, meet = null;
+let shotSide = null, meet = null, rearSide = 0;
 
 // ------------------------------------------------------------------ buttons, keys, settings
 let noteTimer = 0;
@@ -405,12 +437,15 @@ input.onPad = (b) => {
   if (b === 0 && (here() || walker.on && beasts.some((a) => a.open()))) return true; // held down, it is a hand on him
   return false;
 };
-input.onUse = (kind) => root.classList.toggle('pad-in-hand', kind === 'pad');
+input.onUse = (kind) => { root.classList.toggle('pad-in-hand', kind === 'pad'); root.classList.toggle('by-touch', kind === 'touch'); };
+input.onUse(input.using);
+addEventListener('click', (e) => { if (e.detail) e.target.closest?.('button')?.blur(); }); // or the space bar would press it again
 input.onKey = (e) => {
   const { code } = e;
   if (code === 'Escape' && paused) photo(false);
   else if ($('menu').open) { if (code === 'KeyC') return; }
   else if (code === 'Escape' && opening.go) { e.preventDefault?.(); settings(); } // or the same press would close it again
+  else if (code === 'Space') { if (e.target?.matches?.('button:focus-visible')) return; e.preventDefault?.(); leap(); }
   else if (code === 'KeyC') nextView();
   else if (code === 'KeyM') $('sound-button').click();
   else if (code === 'KeyP') photo(!paused);
@@ -553,6 +588,8 @@ function step(dt) {
   }
   path.bold = !walker.on && !will.on;
   [speed, course] = path.guide(stride, speed, course);
+  speed = stride.leap.pace(speed);
+  leaping(dt);
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);

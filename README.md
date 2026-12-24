@@ -8,7 +8,7 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 | --- | --- | --- | --- |
 | Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
 | Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, J call Boozy, P photo, M sound |
-| Gamepad | Left stick | Right stick | Y view, X call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
+| Gamepad | Left stick | Right stick | Y view, X jump or rear up, D-pad up call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
 
 There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
 
