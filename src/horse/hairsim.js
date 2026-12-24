@@ -20,7 +20,7 @@ const BULK = 90; // how firmly crossing locks keep each other apart (1/s2)
 const FOLLICLE = { mane: 900, fore: 40, tail: 40 }; // a root holds its angle this much harder than the hair bends
 const GRAB = 38; // how firmly the bristles carry the hair they pass through (1/s)
 const COMB = 0.062; // how far from the bristles a weight is still caught (m)
-const LAY = { mane: 1.15, fore: 0.8, tail: 0.22 }; // how hard combed hair leans the way it was brushed, in gravities. A tail is long and heavy and hangs again
+const LAY = { mane: 0.6, fore: 0.5, tail: 0.2 }; // how hard combed hair leans the way it was brushed, in gravities. A tail is long and heavy and hangs again
 const KEEP = 100, FADE = 70; // seconds combed hair stays put, then how long it takes to let go
 const EDDY = 0.45; // how much the wind swirls behind him, as a share of its speed
 const LEE = { mane: 0.22, fore: 0.35, tail: 0.8 }; // how much of the breeze reaches hair that lies against him: most of it goes round his neck
@@ -424,7 +424,7 @@ export class HairSim {
       this.combed++;
       c.glow = c.hold * left;
       const size = c.lay.length();
-      if (size > 1e-4) c.push.copy(c.lay).transformDirection(c.blend).multiplyScalar(G * (LAY[c.kind] ?? 1) * size * c.glow * calm);
+      if (size > 1e-4) c.push.copy(c.lay).transformDirection(c.blend).multiplyScalar(G * (LAY[c.kind] ?? 1) * size * c.glow * calm), c.push.y = Math.min(c.push.y, 0); // it leans that way; its weight still hangs
     }
   }
 

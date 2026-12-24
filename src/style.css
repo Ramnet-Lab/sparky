@@ -43,7 +43,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 #note.on{opacity:1}
 
 /* the brush: pick it up and use it */
-#brush{position:fixed;z-index:4;right:calc(16px + var(--r));bottom:calc(132px + var(--b));width:92px;height:92px;padding:0;border:0;border-radius:50%;background:none;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s ease,visibility 0s .25s,transform .25s var(--ease)}
+#brush{position:fixed;z-index:4;right:calc(16px + var(--r));bottom:calc(16px + var(--b) + var(--calls,1)*116px);width:92px;height:92px;padding:0;border:0;border-radius:50%;background:none;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s ease,visibility 0s .25s,transform .25s var(--ease)}
 #brush img{width:100%;height:100%;display:block;filter:drop-shadow(0 6px 10px rgb(30 16 9 / .5));transition:opacity .2s ease,transform .25s var(--ease)}
 .riding.beside #brush,.riding #brush.out{opacity:1;pointer-events:auto;visibility:visible;transition:opacity .35s ease,transform .25s var(--ease)}
 #brush::before{content:"";position:absolute;inset:8px;border-radius:50%;border:2px dashed transparent;transition:border-color .2s ease,background .2s ease}
@@ -51,14 +51,16 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 #brush.out img{opacity:0}
 #brush:active img{transform:scale(.94)}
 
-/* Cuervo: whistle for him */
-#cuervo{position:fixed;z-index:4;right:calc(16px + var(--r));bottom:calc(16px + var(--b));width:92px;padding:0;display:grid;justify-items:center;border:0;background:none;opacity:0;pointer-events:none;transition:opacity .5s ease}
-#cuervo img{width:80px;height:80px;display:block;filter:drop-shadow(0 5px 9px rgb(30 16 9 / .5));transition:transform .25s var(--ease)}
-#cuervo-word{margin-top:-7px;padding:5px 9px;border-radius:8px;background:var(--umber);font-size:13px;line-height:1.2;font-weight:650;white-space:nowrap;transition:background .2s ease,color .2s ease}
-.riding #cuervo{opacity:1;pointer-events:auto}
-#cuervo.on #cuervo-word{background:var(--sand);color:var(--umber)}
-#cuervo:active img{transform:scale(.94)}
-@media (hover:hover){#cuervo:hover img{transform:translateY(-2px)}}
+/* the dogs: whistle for one. The first button sits at the bottom, the next one right above it */
+#calls{position:fixed;z-index:4;right:calc(16px + var(--r));bottom:calc(16px + var(--b));display:flex;flex-direction:column-reverse;gap:8px;opacity:0;pointer-events:none;transition:opacity .5s ease}
+.riding #calls{opacity:1}.riding .call{pointer-events:auto}
+.call{width:92px;padding:0;display:grid;justify-items:center;border:0;background:none}
+.call img{width:80px;height:80px;display:block;filter:drop-shadow(0 5px 9px rgb(30 16 9 / .5));transition:transform .25s var(--ease)}
+.call span{margin-top:-7px;padding:5px 9px;border-radius:8px;background:var(--umber);font-size:13px;line-height:1.2;font-weight:650;white-space:nowrap;transition:background .2s ease,color .2s ease}
+.call.on span{background:var(--sand);color:var(--umber)}
+.call:active img{transform:scale(.94)}
+@media (hover:hover){.call:hover img{transform:translateY(-2px)}}
+@media (max-height:480px){.pack #brush{bottom:calc(16px + var(--b));right:calc(124px + var(--r))}}
 .over-him #view{cursor:grab}.rubbing #view,.rubbing{cursor:none}
 
 /* thumb stick: appears under the thumb */
@@ -127,7 +129,7 @@ dialog a{display:inline-flex;align-items:center;min-height:48px;color:var(--crea
 @media (hover:hover){#tools button:hover{background:rgb(43 26 18 / .85)}.pick button:not([aria-pressed=true]):hover,.row button:hover{background:#4a3122}#close:hover,#photo-bar button:first-child:hover{background:#fff8e9}}
 
 #photo-bar{position:fixed;z-index:6;left:0;right:0;bottom:calc(24px + var(--b));display:none;justify-content:center;gap:10px}
-.photo #photo-bar{display:flex}.photo #brush,.photo #cuervo,.photo #tools,.photo #lesson,.photo #note{visibility:hidden}
+.photo #photo-bar{display:flex}.photo #brush,.photo #calls,.photo #tools,.photo #lesson,.photo #note{visibility:hidden}
 #photo-bar button{min-height:50px;padding:0 20px;border:0;border-radius:12px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-weight:600}
 #photo-bar button:first-child{background:var(--cream);color:var(--umber)}
 @media (max-height:480px) and (pointer:fine){#lesson{bottom:calc(10px + var(--b));gap:8px;transform:translateY(16px) scale(.86);transform-origin:left bottom}#lesson.on{transform:scale(.86)}}

@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { coatHairGeometry } from '../horse/strands.js';
 import { at } from '../files.js';
 import { makeCoat, makeEye, makeHairs, makeRest } from './look.js';
+import { loadCollar, oval, plate } from './collar.js';
 
 const BASE = import.meta.env.BASE_URL;
 async function map(name, color) {
@@ -14,10 +15,18 @@ async function map(name, color) {
 }
 
 /** light: use the thinner skin and the smaller pictures, for phones. */
+/** His name on steel, and a green house for his address. */
+function cuervoTags(add, metal) {
+  const green = new THREE.MeshStandardNodeMaterial({ color: 0x0f8a45, roughness: 0.35 }), yellow = new THREE.MeshStandardNodeMaterial({ color: 0xe6b01c, roughness: 0.4 });
+  add(plate(oval(0.0105, 0.0145), 0.0012, 0.0265, -0.004, -0.0005), metal);
+  add(plate([[-0.0105, -0.013], [0.0105, -0.013], [0.0125, 0.002], [0.0075, 0.0105], [0, 0.0135], [-0.0075, 0.0105], [-0.0125, 0.002]], 0.0014, 0.0265, 0.006, 0.0022), green);
+  add(plate(oval(0.0065, 0.0065, 16), 0.0014, 0.017, 0.012, 0.0045), yellow);
+}
+
 export async function loadCuervo({ shells = 4, hairs = 0, light = false } = {}) {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const [gltf, color, aux, lists] = await Promise.all([loader.loadAsync(`${BASE}models/cuervo.glb`), map(light ? 'cuervo_half' : 'cuervo', true), map(light ? 'cuervo_aux_half' : 'cuervo_aux', false), fetch(at('models/cuervo.bin')).then((r) => r.arrayBuffer()).then((b) => new Uint32Array(b))]);
+  const [gltf, color, aux, lists, collar] = await Promise.all([loader.loadAsync(`${BASE}models/cuervo.glb`), map(light ? 'cuervo_half' : 'cuervo', true), map(light ? 'cuervo_aux_half' : 'cuervo_aux', false), fetch(at('models/cuervo.bin')).then((r) => r.arrayBuffer()).then((b) => new Uint32Array(b)), loadCollar('cuervo', { long: 0.548, color: [0.012, 0.150, 0.082], tags: cuervoTags })]);
   const thin = lists.slice(1, 1 + lists[0]), index = lists.slice(1 + lists[0]), root = gltf.scene, bones = {}, meshes = {}, maps = { color, aux };
   let info = null;
   root.traverse((o) => { if (o.isBone) bones[o.name] = o; if (o.isSkinnedMesh) meshes[o.material.name] = o; if (o.userData.eyes) info = o.userData; });
@@ -29,7 +38,7 @@ export async function loadCuervo({ shells = 4, hairs = 0, light = false } = {}) 
     g.setAttribute('tangent', new THREE.BufferAttribute(tan, 4));
     o.material = kind === 'coat' ? makeCoat(maps) : kind === 'eye' ? makeEye(eyes) : makeRest(kind);
     if (!o.material.isMeshStandardMaterial) o.material.reflectivity = 0;
-    o.frustumCulled = false; o.receiveShadow = true; o.castShadow = kind === 'coat' || kind === 'collar';
+    o.frustumCulled = false; o.receiveShadow = true; o.castShadow = kind === 'coat';
   }
   const coat = meshes.coat;
   if (light) coat.geometry.setIndex(new THREE.BufferAttribute(thin, 1));
@@ -44,5 +53,6 @@ export async function loadCuervo({ shells = 4, hairs = 0, light = false } = {}) 
     }
     meshes.hairs = add(g, makeHairs(maps));
   }
-  return { root, bones, meshes, coat, fur, eyes, index };
+  root.add(collar.group); meshes.collar = collar.band;
+  return { root, bones, meshes, coat, fur, eyes, index, collar };
 }

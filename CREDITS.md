@@ -37,6 +37,23 @@ Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the
 
 The CC0 recordings are listed in [credits.txt](public/sounds/credits.txt).
 
+The brush, the little dog and the cat, also from Freesound, cut, pitched and leveled. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [Combing hair with wide comb](https://freesound.org/s/707479/) by Khanyisile56 (the brush)
+- [Small Dog Bark 01](https://freesound.org/s/242414/) by noctaro (the yip)
+- [ANMLCat-Blue Snowball Microphone, CU_Hiss_Nicholas Judy_TDC](https://freesound.org/s/803589/) by designerschoice (the hiss)
+
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):
+
+- [Chihuahua Whines](https://freesound.org/s/208031/) by Mewsel (the stuttering peep)
+- [Dachshund Play Growling](https://freesound.org/s/169143/) by 5deMayo
+- [Cat purring, close mic](https://freesound.org/s/717866/) by TRP
+- [ANMLCat_Domestic Cat Meows 01](https://freesound.org/s/728095/) by KVV_Audio
+- [Cat trill 4](https://freesound.org/s/668825/) by MBPL
+- [catwhirr](https://freesound.org/s/415107/) by steffcaffrey
+
+The sung call for the little dog starts as machine-read speech reshaped with [WORLD](https://github.com/mmorise/World). The two-chirp whistle is synthesized.
+
 Joint ranges, stride timing and ground forces follow published measurements of horses and dogs:
 
 - [Joint angles and forces in 35 Criollo horses, walk and trot](https://www.scielo.br/j/cr/a/78nBthf7XrxbTZFn6jjWJVt/?lang=en)

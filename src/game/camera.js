@@ -9,7 +9,7 @@ export const VIEWS = {
 };
 const { clamp, lerp, damp } = THREE.MathUtils;
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const at = new THREE.Vector3(), eye = new THREE.Vector3(), way = new THREE.Vector3();
+const at = new THREE.Vector3(), eye = new THREE.Vector3(), way = new THREE.Vector3(), to = new THREE.Quaternion();
 
 export class Eye {
   constructor(camera, ground) {
@@ -26,7 +26,29 @@ export class Eye {
     this.blocked = null; // (x, z, heading, far) => open meters
   }
 
-  shift(dx, dz) { this.point.x += dx; this.point.z += dz; }
+  shift(dx, dz) { this.point.x += dx; this.point.z += dz; this.camera.position.x += dx; this.camera.position.z += dz; if (this.from) { this.from.p.x += dx; this.from.p.z += dz; } }
+
+  /** From where the camera is now, into whatever is placed next, over a moment. */
+  ease() { const c = this.camera; this.from = { p: c.position.clone(), q: c.quaternion.clone(), fov: c.fov, t: 0, long: 0 }; }
+
+  arrive(dt) {
+    const f = this.from, c = this.camera;
+    if (!f) return;
+    f.long ||= clamp(f.p.distanceTo(c.position) / 8, 0.8, 2.6);
+    f.t += dt;
+    const t = Math.min(1, f.t / f.long), k = t * t * (3 - 2 * t);
+    c.position.lerpVectors(f.p, c.position, k);
+    to.copy(c.quaternion); c.quaternion.slerpQuaternions(f.q, to, k);
+    c.fov = lerp(f.fov, c.fov, k);
+    c.updateProjectionMatrix(); c.updateMatrixWorld();
+    if (t >= 1) this.from = null;
+  }
+
+  /** Behind `stride` again as the view has it, with nothing left over from before. */
+  reset(stride) {
+    const v = VIEWS[this.view];
+    Object.assign(this, { yaw: stride.yaw + v.yaw, pitch: v.pitch, far: v.far, up: v.up, ahead: v.ahead, fov: v.fov, pull: 1, settle: 1, zoom: 1, idle: 9, eased: 0, framed: 0, who: stride, slide: 1, fresh: true, frame: null });
+  }
 
   set(view) { this.view = view; this.zoom = 1; this.settle = 0; this.idle = 9; }
 
@@ -63,6 +85,7 @@ export class Eye {
     if (this.blocked && far > 1) open = Math.max(1.3, Math.min(far, this.blocked(this.point.x, this.point.z, this.yaw, far + 0.4) + 0.2));
     this.pull = damp(this.pull, open / Math.max(far, 0.01), open < far * this.pull ? 14 : 2.5, dt);
     this.place(this.point, this.yaw, this.pitch, far * this.pull, this.fov);
+    this.arrive(dt);
   }
 
   place(point, yaw, pitch, far, fov, drop = this.camera.aspect < 1 ? 0.1 : 0) {

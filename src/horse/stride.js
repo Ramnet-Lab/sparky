@@ -103,7 +103,7 @@ export class Stride {
     this.glance = 0; // where the rider or his own interest asks him to look
     this.graze = 0;
     this.chin = 0; // his nose held out ahead of him, as when he drinks (radians)
-    this.toss = { yaw: 0, pitch: 0, roll: 0 }; // quick moves of the head on top of all that
+    this.toss = { yaw: 0, pitch: 0, roll: 0, rise: 0 }; // quick moves of the head on top of all that
     this.onHoof = null; // called with each hoof that lands
     this.carry = { a: 0, v: 0, poll: 0, pv: 0, lift: 0, rock: 0 }; // his neck swinging against his trunk, and his head against his neck
     this.back = { loin: horse.bones['DEF-spine001'], at: new THREE.Vector3(), own: new THREE.Quaternion(), parts: BACK.map(([n, k]) => ({ bone: horse.bones[`DEF-${n}`], k, own: new THREE.Quaternion() })) };
@@ -272,7 +272,7 @@ export class Stride {
       bone.parent.getWorldQuaternion(pq);
       a.copy(UP).applyQuaternion(this.root.quaternion);
       q.setFromAxisAngle(a, (this.gaze.yaw + this.toss.yaw) * n.turn).multiply(roll.setFromAxisAngle(Z, this.toss.roll * n.turn));
-      keep.setFromAxisAngle(X, this.bow.a * n.dip * 2.05 + this.toss.pitch * n.turn - (n.dip === -0.35 ? this.chin + c.poll * free + nod * -0.35 + reach * 0.9 : n.swing * lift - n.swing * reach));
+      keep.setFromAxisAngle(X, (this.bow.a * 2.05 - this.toss.rise) * n.dip + this.toss.pitch * n.turn - (n.dip === -0.35 ? this.chin + c.poll * free + nod * -0.35 + reach * 0.9 : n.swing * lift - n.swing * reach));
       bone.quaternion.premultiply(q.multiply(keep).multiply(pq).premultiply(pq.invert()));
     }
   }

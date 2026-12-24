@@ -23,11 +23,12 @@ import { measure } from './game/measure.js';
 import { Dust } from './game/dust.js';
 import { Habits } from './game/habits.js';
 import { Will, wetAt } from './game/will.js';
-import { Brush } from './game/brush.js';
+import { Brush, eyesOf, partOf } from './game/brush.js';
 import { Hand } from './game/hand.js';
 import { Skin } from './horse/skin.js';
 import { loadCuervo } from './dog/load.js';
 import { Cuervo } from './dog/cuervo.js';
+import { Walker, dogCircles } from './game/walker.js';
 
 const $ = (id) => document.getElementById(id), root = document.documentElement;
 const ask = new URLSearchParams(location.search);
@@ -81,7 +82,10 @@ for (const m of horse.fur) m.material.reflectivity = 0;
 coatUniforms.fill.value = 2.1;
 camera.layers.enable(UNSEEN);
 for (const m of [horse.meshes.coatHairs, ...horse.fur, pup.meshes.hairs, ...pup.fur]) m.layers.set(UNSEEN);
-const stride = new Stride(horse, gaits, ground), sound = new Sound(), dust = new Dust(scene), path = new Path(barn.blockers, trees);
+let walker = null; // made further down, once the dogs are
+const stride = new Stride(horse, gaits, ground), sound = new Sound(), dust = new Dust(scene);
+/** What he keeps his body out of: the trunks, and her when she is on foot. */
+const path = new Path(barn.blockers, { blockers: (x, z, r, out) => { trees.blockers(x, z, r, out); if (walker?.on) out.push({ x: walker.place.x, z: walker.place.z, r: 0.25 }); return out; } });
 stride.put(START.x, START.z, 0);
 stride.solid = () => { if (opening.go) path.keep(stride); };
 onShift((dx, dz) => { stride.shift(dx, dz); horse.sim.origin.x += dx; horse.sim.origin.z += dz; });
@@ -98,19 +102,49 @@ const brush = new Brush({ scene, camera, horse, index, button: $('brush'), quali
 const dog = new Cuervo({ dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
 dog.put(-0.5, START.z - 3.4, 0);
 const hand = new Hand({ scene, camera, skin: new Skin(pup.coat, pup.index), quality: tier });
-hand.onStroke = (h) => dog.rub(h);
-brush.onStroke = (b) => { habits.stroke(b); sound.brush?.(clamp(b.speed / 1.2, 0.15, 1)); };
+brush.onStroke = (b) => {
+  sound.brush?.(clamp(b.speed / 1.2, 0.15, 1));
+  const pal = b.animal.dog;
+  if (!pal) return habits.stroke(b);
+  sound.rub = () => {}; // a brush sounds like a brush, not like a hand
+  pal.rub(b);
+  delete sound.rub;
+};
+
+// ------------------------------------------------------------------ the dogs, and her on foot
+/** Every dog in the game. One with a `picture` has a button to call him, the first at the bottom; one without has none. */
+const pack = [{ name: 'Cuervo', dog, pup, picture: 'cuervo.webp' }];
+const here = () => pack.find((a) => a.dog.here)?.dog ?? null, called = () => pack.find((a) => a.dog.called)?.dog ?? null;
+walker = new Walker({ ground, blockers: barn.blockers, trees, herd, pups: () => pack.map((a) => a.dog) });
+/** Who she can lay a hand or the brush on. */
+const sparky = { skin: brush.skin, eyes: eyesOf(horse.meshes.coat.skeleton, [1, -1].map((side) => ['DEF-head', [side * 0.0785, 1.6135, 1.2275], 0.038])), sim: horse.sim, horse: true, circles: () => herd.ghost.c, speed: () => stride.speed, place: () => stride.place, open: () => !walker.on || walker.gap(herd.ghost.c) < 2.2 && stride.speed < 0.3 };
+const beasts = [sparky, ...pack.map((a) => {
+  const c = [], circles = () => dogCircles(a.dog, c);
+  return { skin: a.dog === dog ? hand.skin : new Skin(a.pup.coat, a.pup.index), dog: a.dog, eyes: eyesOf(a.pup.coat.skeleton, a.pup.eyes.map((e) => ['head', e.c, 0.014])), circles, speed: () => a.dog.speed, place: () => a.dog.place, open: () => walker.on && a.dog.speed < 0.5 && walker.gap(circles()) < 2.2 };
+})];
+brush.animals = beasts; brush.animal = sparky;
+const brushingHim = () => brush.held && brush.animal === sparky;
+const stickZone = (e) => walker.on && e.pointerType === 'touch' && e.clientX < innerWidth * 0.5 && e.clientY > innerHeight * 0.55; // that thumb walks
+brush.yields = stickZone;
+for (const a of pack) {
+  a.dog.her = walker;
+  const rejoin = a.dog.rejoin.bind(a.dog); // with her on foot he is never fetched back to the horse from her side
+  a.dog.rejoin = (far) => { if (!(walker.on && a.dog.called)) rejoin(far); };
+}
+/** The reins are slack while she is on foot: her keys and sticks move her. */
+const reins = () => (walker.on ? 0 : input.size);
 
 stride.onHoof = (leg) => {
-  const wx = leg.at.x + origin.x, wz = leg.at.z + origin.z, depth = water(wx, wz), pan = clamp(Math.sin(eye.yaw - stride.yaw) * 0.25, -1, 1);
+  const wx = leg.at.x + origin.x, wz = leg.at.z + origin.z, depth = water(wx, wz), pan = clamp(Math.sin((walker.on ? walker.yaw : eye.yaw) - stride.yaw) * 0.25, -1, 1);
+  const loud = walker.on ? clamp(4 / Math.hypot(leg.at.x - walker.place.x, leg.at.z - walker.place.z), 0.1, 1) : 1; // fainter the farther she has walked from him
   if (depth > 0.01) {
     pools.drop(leg.at.x, leg.at.z, clamp(0.3 + stride.speed * 0.25, 0, 1.2));
-    sound.hoof({ surface: 'water', depth, strength: clamp(0.3 + stride.speed * 0.1, 0, 1), speed: stride.speed, fore: !leg.k, pan });
+    sound.hoof({ surface: 'water', depth, strength: loud * clamp(0.3 + stride.speed * 0.1, 0, 1), speed: stride.speed, fore: !leg.k, pan });
     dust.splash(leg.at, leg.at.y + depth, stride.speed, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
     return;
   }
   const dirt = bare(wx, wz) > 0.5 || (Math.abs(wx) < 6.5 && wz < 0 && wz > -20);
-  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: clamp(0.25 + stride.speed * 0.065, 0, 1), speed: stride.speed, fore: !leg.k, pan });
+  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: loud * clamp(0.25 + stride.speed * 0.065, 0, 1), speed: stride.speed, fore: !leg.k, pan });
   if (damp(wx, wz) < 0.05 && stride.speed > (dirt ? 1 : 5)) dust.kick(leg.at, stride.speed, dirt ? 1 : 0, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
 };
 
@@ -122,9 +156,11 @@ const hairs = horse.meshes.coatHairs.geometry.instanceCount, fuzz = pup.meshes.h
 function draw() {
   const near = camera.position.distanceTo(share.horse.value) - 1.2; // from farther off fewer single hairs can be told apart
   horse.meshes.coatHairs.geometry.instanceCount = Math.round(hairs * clamp(2.2 / Math.max(near, 0.1), 0.18, 1));
-  const off = camera.position.distanceTo(dog.place), furry = off < 9;
-  pup.meshes.hairs.geometry.instanceCount = Math.round(fuzz * clamp(1.6 / Math.max(off - 0.4, 0.1), 0.2, 1)); pup.meshes.hairs.visible = furry;
-  for (const m of pup.fur) m.visible = off < 4;
+  for (const { dog: d, pup: body } of pack) {
+    const off = camera.position.distanceTo(d.place);
+    body.meshes.hairs.geometry.instanceCount = Math.round(fuzz * clamp(1.6 / Math.max(off - 0.4, 0.1), 0.2, 1)); body.meshes.hairs.visible = off < 9;
+    for (const m of body.fur) m.visible = off < 4;
+  }
   traced?.update(); post.render(); traced?.after(post.depth); }
 function fit() {
   camera.aspect = innerWidth / innerHeight;
@@ -163,15 +199,17 @@ function go() {
   $('go').textContent = 'Go!';
   $('go').classList.add('on');
   setTimeout(() => $('go').classList.remove('on'), 2300);
-  dog.begin('zoom', 7); // out of the barn like a shot
+  for (const a of pack) a.dog.begin('zoom', 7); // out of the barn like a shot
   quiet = 0;
   if (auto) { will.start(); note('He goes where he likes. Ride any time.', 4200); }
-  setTimeout(() => { if (!auto && !brush.held) lesson.start(!saved('rode')); }, 350);
+  setTimeout(() => { if (!auto && !brush.held && !walker.on) lesson.start(!saved('rode')); }, 350);
 }
 function toBarn() {
   if (origin.x || origin.z) return location.reload(); // he may be miles out
   stride.put(START.x, START.z, 0);
-  dog.free(); dog.put(-0.5, START.z - 3.4, 0); dog.begin('follow', 1e9);
+  if (eye.view === 'free') { eye.set('chase'); picks(); stance(); }
+  eye.from = null; // the barn is a cut: an ease left half done would fling the eye back out when he is out of the doors
+  pack.forEach((a, i) => { a.dog.free(); a.dog.put(-0.5 - i, START.z - 3.4, 0); a.dog.begin('follow', 1e9); });
   horse.sim.reset = true;
   barn.doors.set(0);
   Object.assign(opening, { t: 0, on: true, go: false });
@@ -182,8 +220,8 @@ function toBarn() {
 // ------------------------------------------------------------------ what he does when left alone, and when called
 const idle = { t: 0, next: 7, until: 0, look: 0, lookFor: 0 };
 function mind(dt) { // standing while she watches: he helps himself to grass, or to the water in front of him
-  if (will.on || brush.held) return;
-  if (stride.speed > 0.2 || input.size) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
+  if (will.on || brushingHim()) return;
+  if (stride.speed > 0.2 || reins()) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
   else {
     idle.t += dt;
     const x = stride.place.x, z = stride.place.z, sin = Math.sin(stride.yaw), cos = Math.cos(stride.yaw);
@@ -202,7 +240,8 @@ function mind(dt) { // standing while she watches: he helps himself to grass, or
 }
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function call(kind = 'nicker') { // he lifts his head and looks round at you
-  Object.assign(idle, { t: 0, next: 9, until: 0, look: clamp(near(eye.yaw - stride.yaw) * 0.8, -1, 1), lookFor: 2.6 });
+  const toHer = walker.on ? Math.atan2(walker.place.x - stride.place.x, walker.place.z - stride.place.z) : eye.yaw;
+  Object.assign(idle, { t: 0, next: 9, until: 0, look: clamp(near(toHer - stride.yaw) * 0.8, -1, 1), lookFor: 2.6 });
   if (!will.on) { stride.graze = 0; habits.set('none'); }
   habits.say(kind);
   if (kind === 'whinny') herd.answer();
@@ -214,40 +253,42 @@ let auto = saved('auto') === '1', quiet = 0;
 function setAuto(on) {
   auto = on; saved('auto', on ? '1' : null); quiet = 0;
   root.classList.toggle('auto', on); $('auto-button').setAttribute('aria-pressed', on);
-  if (on) { if (opening.go && !brush.held) { lesson.end(false); will.start(); } note('Sparky leads: he goes where he likes', 2600); } else { will.stop(); note('You lead', 1700); }
+  if (on) { if (opening.go && !brushingHim()) { lesson.end(false); will.start(); } note('Sparky leads: he goes where he likes', 2600); } else { will.stop(); note('You lead', 1700); }
   picks();
 }
-const touched = () => { quiet = 0; };
+const touched = () => { if (!walker.on) quiet = 0; }; // walking about is not riding
 for (const n of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup']) addEventListener(n, touched, { passive: true, capture: true });
 function own(dt) { // returns [speed, course] while he is on his own, or null
-  if (input.size || input.looking || brush.held || dog.called || hand.active || paused || $('menu').open || lesson.all && lesson.step !== null) quiet = 0; else quiet += dt;
-  if (input.size && will.on) { will.stop(); note(`You're riding. Hands off for ${HANDS_OFF} seconds and he goes on by himself.`, 3600); }
-  if (brush.held || dog.called) will.stop();
-  if (input.size && dog.here) dog.free();
+  const busy = walker.on ? brushingHim() || hand.active && petting === sparky : input.size || input.looking || brush.held || called() || hand.active || lesson.all && lesson.step !== null;
+  if (busy || paused || $('menu').open) quiet = 0; else quiet += dt;
+  if (reins() && will.on) { will.stop(); note(`You're riding. Hands off for ${HANDS_OFF} seconds and he goes on by himself.`, 3600); }
+  if (brushingHim() || !walker.on && (brush.held || called())) will.stop();
+  if (reins()) for (const a of pack) if (a.dog.here) a.dog.free();
   if (auto && !will.on && quiet > HANDS_OFF) { will.start(); lesson.end(false); note('Off he goes', 1700); }
   return will.on ? will.update(dt) : null;
 }
 
 // ------------------------------------------------------------------ the brush: he loves it, and his rump most of all
 const groom = { t: 0, next: 14, rump: 0, from: 0, round: 0, near: 0, calm: 0 };
-/** He can be brushed only where a hand can reach him: standing, and close by. */
-const reachable = () => opening.go && !paused && !input.size && stride.speed < 0.3 && !dog.called && camera.position.distanceTo(stride.place) < 8;
+/** He can be brushed only where a hand can reach him: standing, and close by. On foot, so can a dog. */
+const reachable = () => opening.go && !paused && (walker.on ? beasts.some((a) => a.open()) : !input.size && stride.speed < 0.3 && !called() && camera.position.distanceTo(stride.place) < 8);
 brush.allowed = () => reachable();
-brush.refuse = () => { if (opening.go && !paused) note(dog.called ? 'Send Cuervo to play first' : 'Stop him first, then brush him', 2400); };
+brush.refuse = () => { if (opening.go && !paused) note(walker.on ? 'Walk up to him first' : called() ? `Send ${pack.find((a) => a.dog.called).name} to play first` : 'Stop him first, then brush him', 2400); };
 function brushing(dt) { // the brush comes out when he has come to a stand, and is gone the moment he moves off
   const ok = reachable();
-  if (brush.held && (input.size || stride.speed > 0.7 || paused)) brush.drop();
+  const gone = walker.on ? !beasts.some((a) => walker.gap(a.circles()) < 3.4) || brushingHim() && stride.speed > 0.7 : input.size || stride.speed > 0.7;
+  if (brush.held && (gone || paused)) brush.drop();
   groom.calm = ok || brush.held ? groom.calm + dt : 0;
   root.classList.toggle('beside', groom.calm > 0.35);
 }
 function grooming(dt) { // returns the way he wants to stand, or null
   brushing(dt);
-  if (!brush.held) { stride.snug = 0; if (groom.t) { groom.t = groom.rump = groom.round = groom.near = 0; stride.graze = 0; stride.glance = 0; } return null; }
+  if (!brushingHim()) { stride.snug = 0; if (groom.t) { groom.t = groom.rump = groom.round = groom.near = 0; stride.graze = 0; stride.glance = 0; } return null; }
   if (!groom.t) { brush.resetSides(); groom.next = 9 + Math.random() * 6; habits.set('none'); lesson.end(false); }
   groom.t += dt;
   const to = Math.atan2(camera.position.x - stride.place.x, camera.position.z - stride.place.z), off = near(to - stride.yaw);
   // it feels good: he sidles up to her and leans into the bristles
-  const come = habits.loved && groom.t > 1.8 ? clamp(0.38 * habits.joy ** 0.5 - groom.near, 0, 0.09) * dt * 1.2 : 0;
+  const come = !walker.on && habits.loved && groom.t > 1.8 ? clamp(0.38 * habits.joy ** 0.5 - groom.near, 0, 0.09) * dt * 1.2 : 0;
   groom.near += come; stride.place.x += Math.sin(to) * come; stride.place.z += Math.cos(to) * come;
   stride.snug = -0.045 * Math.sin(off) * (habits.loved ? habits.joy ** 0.5 : 0);
   const { L, R } = brush.sides, most = Math.max(L, R), least = Math.min(L, R);
@@ -265,10 +306,10 @@ function grooming(dt) { // returns the way he wants to stand, or null
   if (groom.rump > 0) {
     groom.rump -= dt;
     if (groom.rump <= 0) groom.next = groom.t + 14 + Math.random() * 12;
-    stride.graze = 0.12 * habits.joy; stride.glance = 0.45 * Math.sign(off); // looking back at you: well?
+    stride.graze = 0.12 * habits.joy * (1 - habits.itch); stride.glance = 0.45 * Math.sign(off); // looking back at you: well?
     return groom.course;
   }
-  stride.graze = 0.3 * habits.joy; stride.glance = clamp(off * 0.25, -0.35, 0.35);
+  stride.graze = 0.3 * habits.joy * (1 - habits.itch); stride.glance = clamp(off * 0.25, -0.35, 0.35);
   if (groom.t > groom.next) {
     if (Math.abs(off) > 2.2) { groom.next = groom.t + 10; return null; } // she is already behind him
     groom.course = to + Math.PI + 0.5 * Math.sign(off || 1); groom.rump = 24;
@@ -279,10 +320,11 @@ function grooming(dt) { // returns the way he wants to stand, or null
 }
 /** Where the eye goes by itself: close to his face while he eats or drinks, and beside him for brushing. */
 function framing(dt) {
-  if (dog.here && !brush.held) {
-    const b = dog.body, low = b.pose === 'belly' || b.pose === 'lie', tall = camera.aspect < 1, f = { pitch: low ? 0.42 : 0.10, far: low ? 1.95 : 1.75, up: low ? 0.26 : 0.52, ahead: low ? 0.05 : 0.14, fov: 38, follow: 0 };
+  const pal = here();
+  if (pal && !brush.held) {
+    const b = pal.body, low = b.pose === 'belly' || b.pose === 'lie', tall = camera.aspect < 1, f = { pitch: low ? 0.42 : 0.10, far: low ? 1.95 : 1.75, up: low ? 0.26 : 0.52, ahead: low ? 0.05 : 0.14, fov: 38, follow: 0 };
     if (tall) f.far *= 0.92;
-    if (dog.t < 1.6) Object.assign(f, { yaw: meet ??= Math.atan2(camera.position.x - dog.place.x, camera.position.z - dog.place.z), world: true, now: true });
+    if (pal.t < 1.6) Object.assign(f, { yaw: meet ??= Math.atan2(camera.position.x - pal.place.x, camera.position.z - pal.place.z), world: true, now: true });
     return f;
   }
   meet = null;
@@ -302,7 +344,7 @@ let shotSide = null, meet = null;
 // ------------------------------------------------------------------ buttons, keys, settings
 let noteTimer = 0;
 const note = (text, ms = 1700) => { $('note').textContent = text; $('note').classList.add('on'); clearTimeout(noteTimer); noteTimer = setTimeout(() => $('note').classList.remove('on'), ms); };
-function setView(v, tell = true) { eye.set(v); picks(); if (tell) note(VIEWS[v].name); }
+function setView(v, tell = true) { eye.set(v); picks(); if (tell && !(v === 'free' && opening.go)) note(VIEWS[v].name); } // on foot, stance() says how to walk
 const nextView = () => { const all = Object.keys(VIEWS); setView(all[(all.indexOf(eye.view) + 1) % all.length]); };
 function mute(on) { sound.setMuted(on); root.classList.toggle('muted', on); saved('muted', on ? '1' : null); $('sound-button').setAttribute('aria-pressed', !on); }
 let paused = false;
@@ -333,7 +375,7 @@ $('menu').onclick = (e) => { if (e.target === $('menu') && e.clientX < $('menu')
 $('photo').onclick = () => photo(true);
 $('photo-done').onclick = () => photo(false);
 $('photo-save').onclick = () => { shoot = true; };
-$('teach').onclick = () => { $('menu').close(); lesson.start(); };
+$('teach').onclick = () => { $('menu').close(); if (eye.view === 'free') { setView('chase', false); stance(); } lesson.start(); };
 $('home').onclick = () => { $('menu').close(); toBarn(); };
 if (saved('muted')) mute(true);
 let shoot = false;
@@ -357,7 +399,7 @@ input.onPad = (b) => {
   }
   if (paused) { if (b === 0) $('photo-save').click(); else if (b === 1 || b === 8 || b === 9) photo(false); return true; }
   if (b === 1 && lesson.step !== null) { lesson.end(); return true; }
-  if (b === 0 && dog.here) return true; // held down, it is a hand on him
+  if (b === 0 && (here() || walker.on && beasts.some((a) => a.open()))) return true; // held down, it is a hand on him
   return false;
 };
 input.onUse = (kind) => root.classList.toggle('pad-in-hand', kind === 'pad');
@@ -373,45 +415,78 @@ input.onKey = (e) => {
   else if (code === 'KeyR') setAuto(!auto);
   else if (code === 'KeyB') $('brush').click();
   else if (code === 'KeyK') whistle();
-  else if (code === 'Pat' && opening.go && !paused && !brush.held && stride.speed < 2.5) call(Math.random() < 0.6 ? 'nicker' : 'snort');
+  else if (code === 'Pat' && opening.go && !paused && !brush.held && !walker.on && stride.speed < 2.5) call(Math.random() < 0.6 ? 'nicker' : 'snort');
 };
-// ------------------------------------------------------------------ Cuervo: whistle for him, and rub him
-function whistle() {
+// ------------------------------------------------------------------ the dogs: whistle for one, and rub him
+function whistle(a = pack[0]) {
   if (!opening.go || paused) return;
-  if (dog.called) { dog.free(); $('note').classList.remove('on'); return; }
+  if (a.dog.called) { a.dog.free(); $('note').classList.remove('on'); return; }
   if (brush.held) brush.drop();
-  hand.lift(); dog.call(); tag();
+  hand.lift(); a.dog.call(); tag();
 }
-function tag() { const on = !!dog.called; $('cuervo').classList.toggle('on', on); $('cuervo-word').textContent = on ? 'Go play' : 'Call Cuervo'; }
-$('cuervo').onclick = whistle;
-dog.onNews = (what) => {
-  tag();
-  if (what === 'here') { if (!saved('rubbed')) { saved('rubbed', '1'); note(input.using === 'touch' ? 'Rub him with your finger' : input.using === 'pad' ? 'Hold A and move the right stick to rub him' : 'Hold the button and rub him', 4600); } }
-  else if (what === 'gone') hand.lift();
-  else if (what === 'bark' && stride.speed < 0.3 && !brush.held && !will.on && dog.far < 14) Object.assign(idle, { look: clamp(near(Math.atan2(dog.place.x - stride.place.x, dog.place.z - stride.place.z) - stride.yaw) * 0.8, -1, 1), lookFor: 1.8 });
+function tag() { for (const a of pack) if (a.button) { const on = !!a.dog.called; a.button.classList.toggle('on', on); a.button.lastChild.textContent = on ? 'Go play' : `Call ${a.name}`; } }
+for (const a of pack) {
+  if (a.picture) {
+    a.button = Object.assign(document.createElement('button'), { type: 'button', className: 'call', id: a.name.toLowerCase(), innerHTML: `<img src="${a.picture}" alt="" width="256" height="256" draggable="false"><span>Call ${a.name}</span>`, onclick: () => whistle(a) });
+    $('calls').append(a.button);
+  }
+  a.dog.onNews = (what) => {
+    tag();
+    if (what === 'here') { if (!saved('rubbed')) { saved('rubbed', '1'); note(input.using === 'touch' ? 'Rub him with your finger' : input.using === 'pad' ? 'Hold A and move the right stick to rub him' : 'Hold the button and rub him', 4600); } }
+    else if (what === 'gone') { if (petting.dog === a.dog) hand.lift(); }
+    else if (what === 'bark' && stride.speed < 0.3 && !brushingHim() && !will.on && a.dog.far < 14) Object.assign(idle, { look: clamp(near(Math.atan2(a.dog.place.x - stride.place.x, a.dog.place.z - stride.place.z) - stride.yaw) * 0.8, -1, 1), lookFor: 1.8 });
+  };
+}
+root.classList.toggle('pack', $('calls').childElementCount > 1);
+root.style.setProperty('--calls', $('calls').childElementCount);
+/** A finger or the mouse on an animal is a hand on him, before it is anything else. From the saddle only a dog is in reach. */
+let owner = null, petting = beasts[1];
+const petable = (a) => opening.go && !paused && !brush.held && a.speed() < 0.5 && (walker.on ? walker.gap(a.circles()) < 2.4 : !!a.dog && a.dog.far < 5);
+/** The nearest animal in reach under a window point, or null. The hand's own animal is left as it was. */
+function under(x, y) {
+  const mine = hand.skin;
+  let best = null, far = Infinity;
+  for (const a of beasts) if (petable(a)) { hand.skin = a.skin; a.skin.pose(); const hit = hand.find(x, y); if (hit && hit.far < far) { far = hit.far; best = a; } }
+  hand.skin = mine;
+  return best;
+}
+function pet(x, y, kind) {
+  const a = under(x, y), was = hand.skin;
+  if (!a) return false;
+  hand.skin = a.skin;
+  if (!hand.touch(x, y, kind)) { hand.skin = was; return false; }
+  petting = a;
+  return true;
+}
+hand.onStroke = (h) => {
+  if (petting.dog) return petting.dog.rub(h);
+  habits.stroke({ part: partOf(h.rest), speed: h.speed });
+  sound.rub(clamp(h.speed / 0.8, 0.15, 1));
 };
-/** A finger or the mouse on Cuervo is a hand on him, before it is anything else. */
-let owner = null;
-const petable = () => opening.go && !paused && !brush.held && dog.speed < 0.5 && dog.far < 5;
 input.claim = (e) => {
-  if (e.button || owner !== null || !petable() || !hand.touch(e.clientX, e.clientY, e.pointerType)) return false;
+  if (e.button || owner !== null || stickZone(e) || !pet(e.clientX, e.clientY, e.pointerType)) return false;
   owner = e.pointerId; root.classList.add('rubbing');
   return true;
 };
 const letGo = (e) => { if (e.pointerId === owner) { owner = null; hand.lift(); root.classList.remove('rubbing'); } };
-addEventListener('pointermove', (e) => { if (e.pointerId === owner) hand.move(e.clientX, e.clientY); else if (e.pointerType === 'mouse' && !e.buttons && dog.here && e.target === renderer.domElement && performance.now() - sniffed > 60) { sniffed = performance.now(); root.classList.toggle('over-him', hand.over(e.clientX, e.clientY)); } });
+addEventListener('pointermove', (e) => { if (e.pointerId === owner) hand.move(e.clientX, e.clientY); else if (e.pointerType === 'mouse' && !e.buttons && (here() || walker.on) && e.target === renderer.domElement && performance.now() - sniffed > 60) { sniffed = performance.now(); root.classList.toggle('over-him', !!under(e.clientX, e.clientY)); } });
 addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
 addEventListener('blur', () => { if (owner !== null) letGo({ pointerId: owner }); });
 let sniffed = 0;
 const palm = { x: 0, y: 0, on: false };
 /** With a gamepad: hold the bottom button, and the right stick moves the hand over him. */
 function padHand() {
-  if (!(dog.here && input.using === 'pad' && input.pressed(0))) { if (palm.on) { palm.on = false; hand.lift(); } return; }
-  if (!palm.on) { const q = pup.bones.head.getWorldPosition(spot).lerp(dog.place, 0.18).project(camera); palm.x = (q.x * 0.5 + 0.5) * innerWidth; palm.y = (0.5 - q.y * 0.5) * innerHeight; palm.on = hand.touch(palm.x, palm.y, 'pad'); }
+  const a = input.using === 'pad' && input.pressed(0) ? beasts.filter(petable).sort((p, q) => walker.on ? walker.gap(p.circles()) - walker.gap(q.circles()) : p.dog.far - q.dog.far)[0] : null;
+  if (!a || !(walker.on || a.dog.here)) { if (palm.on) { palm.on = false; hand.lift(); } return; }
+  if (!palm.on) {
+    if (a.dog) pack.find((p) => p.dog === a.dog).pup.bones.head.getWorldPosition(spot).lerp(a.dog.place, 0.18); else spot.copy(stride.place).setY(stride.place.y + 1.2);
+    const q = spot.project(camera); palm.x = (q.x * 0.5 + 0.5) * innerWidth; palm.y = (0.5 - q.y * 0.5) * innerHeight; palm.on = pet(palm.x, palm.y, 'pad');
+    if (!palm.on) return;
+  }
   const k = Math.min(innerWidth, innerHeight) * 0.5;
   const x = clamp(palm.x + input.look.x * k, 0, innerWidth), y = clamp(palm.y + input.look.y * k * 1.5, 0, innerHeight);
   // at his edge the hand slides along it, so a stick never loses him
-  for (const [a, b] of [[x, y], [x, palm.y], [palm.x, y]]) if (hand.over(a, b)) { palm.x = a; palm.y = b; break; }
+  for (const [u, v] of [[x, y], [x, palm.y], [palm.x, y]]) if (hand.over(u, v)) { palm.x = u; palm.y = v; break; }
   input.look.x = input.look.y = 0;
   if (hand.active) hand.move(palm.x, palm.y); else palm.on = false; // he moved from under it: start again at his head
 }
@@ -447,7 +522,7 @@ function step(dt) {
     if (opening.t > 0.5) { if (!opening.rolled) { sound.play('door'); opening.rolled = true; } barn.doors.set(Math.min(1, (opening.t - 0.5) / 2.6)); }
     if (opening.t > 1.9) { speed = 1.55; course = 0; }
     if (stride.place.z > 9.5) go();
-  } else if (input.size) {
+  } else if (reins()) {
     speed = pace(input.size);
     course = rein(input.x, input.y);
     speed = Math.max(speed * (1 - 0.62 * smooth((Math.min(Math.abs(Math.atan2(input.x, input.y)), 2) * 0.67 - 0.5) / 1.6)), 0.9); // no one gallops through a hairpin
@@ -456,9 +531,11 @@ function step(dt) {
     will.live(dt);
     const his = own(dt), stand = grooming(dt);
     if (his) [speed, course] = his;
-    if (brush.held && !input.size) { speed = 0; course = stand; }
-    if (dog.called && !input.size) { speed = 0; course = null; } // he waits while she sees to the dog
-    if (brush.held && dog.called) dog.free();
+    if (brushingHim() && !reins()) { speed = 0; course = stand; }
+    if (!walker.on) {
+      if (called() && !input.size) { speed = 0; course = null; } // he waits while she sees to the dog
+      if (brush.held) called()?.free();
+    }
   }
   const deep = water(stride.place.x + origin.x, stride.place.z + origin.z);
   if (deep > 0) speed = Math.min(speed, Math.max(1.1, 11 * Math.exp(-deep * 3.6))); // water holds his legs back
@@ -474,7 +551,7 @@ function step(dt) {
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
-  dog.update(dt);
+  for (const a of pack) a.dog.update(dt);
   share.time.value = clock;
   const p = stride.place, breeze = 0.95 + 0.35 * Math.sin(clock * 0.31) + 0.2 * Math.sin(clock * 0.83 + 1);
   share.gust.value = breeze;
@@ -486,21 +563,51 @@ function step(dt) {
   stride.legs.forEach((l, i) => hooves.array[i].set(l.at.x, l.at.y, l.at.z, l.down ? 1 : 0));
   dust.update(dt);
   herd.update(dt, stride);
+  if (walker.on) {
+    herd.layRider(); // Sparky's sides, neck and head as they are now, even before the wild ones are anywhere
+    const was = walker.stepped;
+    walker.move(dt, input);
+    if (Math.floor(walker.stepped / 0.7) > Math.floor(was / 0.7)) grass.press(walker.place.x, walker.place.z, 0.22, 0.5, Math.sin(walker.yaw), Math.cos(walker.yaw));
+  }
   brush.update(dt, stride);
-  if (hand.active && !petable()) { owner = null; hand.lift(); root.classList.remove('rubbing'); }
+  if (hand.active && !petable(petting)) { owner = null; hand.lift(); root.classList.remove('rubbing'); }
 }
-const seat = { place: dog.place, yaw: 0, speed: 0 };
-const sitter = () => { seat.yaw = dog.body.yaw; return seat; };
+/** Free look is on her own feet: getting down and mounting again, whichever way the view was picked. */
+function stance() {
+  const on = eye.view === 'free' && !opening.on;
+  if (on === walker.on) return;
+  eye.ease();
+  hand.lift(); owner = null; palm.on = false; root.classList.remove('rubbing', 'over-him');
+  if (brush.held) brush.drop();
+  if (on) {
+    herd.layRider();
+    walker.enter(camera);
+    lesson.end(false); stride.graze = 0;
+    if (auto) will.start();
+    note(`You're on foot: ${{ touch: 'left thumb to walk', pad: 'left stick to walk', keys: 'WASD to walk, Shift to jog' }[input.using]}`, 3800);
+  } else {
+    walker.leave(); eye.reset(stride); quiet = 0;
+    for (const a of pack) a.dog.free(); // up in the saddle again, and off he goes
+    brush.animal = sparky; brush.skin = sparky.skin;
+  }
+  root.classList.toggle('afoot', on);
+}
+const seats = pack.map((a) => ({ place: a.dog.place, yaw: 0, speed: 0 }));
+const sitter = () => { const i = pack.findIndex((a) => a.dog.here); seats[i].yaw = pack[i].dog.body.yaw; return seats[i]; };
 let used = 1;
 function frame(dt) {
+  stance();
   if (!paused) step(dt); else input.read(dt);
   padHand();
-  const p = stride.place, looked = Math.abs(input.look.x) + Math.abs(input.look.y);
-  if (opening.on) openingEye(dt); else { eye.frame = framing(dt); eye.update(dt, dog.here && !brush.held ? sitter() : stride, input.look, input.zoom, input.looking); }
+  const looked = Math.abs(input.look.x) + Math.abs(input.look.y);
+  if (opening.on) openingEye(dt);
+  else if (walker.on) { walker.look(input.look); walker.see(dt, eye, paused ? null : here()); }
+  else { eye.frame = framing(dt); eye.update(dt, here() && !brush.held ? sitter() : stride, input.look, input.zoom, input.looking); }
+  const p = walker.on ? walker.place : stride.place; // the world is drawn round whoever is looking
   hand.update(paused ? 0 : dt);
   input.look.x = input.look.y = 0; input.zoom = 1;
   lesson.update(dt, stride, looked);
-  if (!paused && recenter(p.x, p.z)) { camera.position.x = eye.camera.position.x; }
+  if (!paused) recenter(p.x, p.z);
   sky.update(paused ? 0 : dt, p.x, p.y, p.z);
   const inside = barn.group.visible && Math.abs(camera.position.x + origin.x) < 6.4 && Math.abs(camera.position.z + origin.z + 10) < 9.6;
   used += ((inside ? 2.9 : 1 + 0.75 * trees.shade(p.x, p.y, p.z, share.sun.value)) - used) * (1 - Math.exp(-dt * 1.8)); // eyes get used to the dark of the barn, and to the shade of trees
@@ -527,7 +634,7 @@ function balance(ms) {
 }
 pulse.calm = 0;
 
-window.sparky = { THREE, renderer, scene, camera, horse, stride, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, dog, hand, whistle, setAuto, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, dog, hand, whistle, setAuto, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
 let last = performance.now(), shown = 0;
 // one full round behind the loading page, so nothing is built while she watches

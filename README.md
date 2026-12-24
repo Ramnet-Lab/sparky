@@ -10,7 +10,9 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 | Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, R let him lead, P photo, M sound |
 | Gamepad | Left stick | Right stick | Y view, X call, A pat, B call Cuervo, LB brush, RB let him lead, View photo, Menu settings |
 
-There are four views (behind him, beside him, on his back, free), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
+There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
+
+**Free look** puts you on your own feet. Walk with W A S D, the left thumb or the left stick (Shift, or the stick pushed all the way, to jog), and look about with the mouse, the right side of the screen or the right stick. Sparky stays behind to graze, or wanders if he leads. Whistle and Cuervo runs to you, comes along when you walk off, and sits when you stop; stand still and you crouch down to him. Walk up to either of them to rub him or brush him. Change the view again to ride.
 
 **Sparky leads** (the horseshoe button) lets him go his own way. He wanders, runs, grazes, wades in for a drink and goes to see the wild horses. Take over whenever you like; he carries on by himself 30 seconds after you let go.
 

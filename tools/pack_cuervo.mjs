@@ -10,6 +10,7 @@ import { writeFileSync, statSync } from 'node:fs';
 await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 const doc = await io.read('tmp/dog/cuervo_raw.glb');
+for (const mesh of doc.getRoot().listMeshes()) for (const p of mesh.listPrimitives()) if (['collar', 'metal', 'green', 'yellow', 'dark'].includes(p.getMaterial()?.getName())) { mesh.removePrimitive(p); p.dispose(); } // his collar is made in the game (src/dog/collar.js)
 // places stay whole floats in meters, because the coat's shaders read them
 await doc.transform(weld(), prune({ keepAttributes: true, keepExtras: true }), reorder({ encoder: MeshoptEncoder }), quantize({ pattern: /^(NORMAL|TEXCOORD|WEIGHTS|JOINTS)(_\d+)?$/, quantizeTexcoord: 14 }));
 doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });

@@ -1,4 +1,4 @@
-/** Everything you hear: hooves, water, the horse's voice, breath and grazing, the brush, the dog and the whistle that calls him, wind, leaves, birds, crickets, the pond and the barn. All from field recordings. */
+/** Everything you hear: hooves, water, the horse's voice, breath and grazing, the brush, the dogs, the cat, and the whistle and call for them, wind, leaves, birds, crickets, the pond and the barn. Field recordings, apart from the sung call and the two-chirp whistle, which are made (see CREDITS.md). */
 import { at as place } from '../files.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -11,10 +11,11 @@ const LOOSE = { dirt: ['grit', 1.25], grass: ['blades', 0.7] }; // what the hoof
 const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1], sigh: [0.65, 1], yawn: [0.7, 1], sip: [0.6, 1], tear: [0.5, 1], chew: [0.65, 1] };
 // the dog, and the person calling him; same [level, unused echo share] shape as above
 const DOG = { bark: [0.6, 1], woo: [0.65, 1], whine: [0.75, 1], grunt: [0.65, 1], sniff: [0.55, 1], flap: [0.6, 1], lap: [0.6, 1], sneeze: [0.55, 1], jingle: [0.45, 1], paw: [0.7, 1] };
-Object.assign(VOICE, DOG, { whistle: [0.55, 1] });
+Object.assign(DOG, { peep: [0.45, 1], yip: [0.55, 1], growlet: [0.6, 1] }); // the little one
+Object.assign(VOICE, DOG, { whistle: [0.55, 1], whistle2: [0.55, 1], wootsie: [0.8, 1], meow: [0.6, 1], hiss: [0.5, 1], chirp: [0.55, 1] });
 const DOG_VOICES = 3; // most dog sounds at once; paws, panting and rubbing have their own limits
 const STEP = 0.015; // loudness envelope step, seconds
-const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.45, woo: 0.9, whine: 0.6, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1 }; // for when nothing has loaded
+const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.45, woo: 0.9, whine: 0.6, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, wootsie: 2.5, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
 const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
 
 export class Sound {
@@ -45,12 +46,15 @@ export class Sound {
     this._splash = -1;
     this._dripAt = 0;
     this._herdAt = 0;
-    this._brushAt = 0;
+    this._comb = null; // { source, out, soft } while the brush is in use
+    this._combEnd = 0;
     this._rubAt = 0;
     this._dogEnds = []; // when each sounding dog voice finishes
     this._pant = null; // { out, side, on } once he first pants
     this._pantAt = 0;
     this._pantSet = 0;
+    this._purr = null; // { source, out, side } while the cat purrs
+    this._purrSet = 0;
     this._pawAt = 0;
     this._jingleAt = 0;
   }
@@ -74,15 +78,26 @@ export class Sound {
     };
     try { this.index = await (await get('index.json')).json(); } catch { return; }
     await audio('shots'); // hooves matter most
-    const shots = this.buffers.shots;
-    if (shots) {
-      // AAC decoders disagree about leading padding, so measure it from the click
-      const d = shots.getChannelData(0), n = Math.min(d.length, Math.round(shots.sampleRate * 0.2));
-      let at = 0, top = 0;
-      for (let i = 0; i < n; i++) if (Math.abs(d[i]) > top) { top = Math.abs(d[i]); at = i; }
-      this.offset = top > 0.3 ? at / shots.sampleRate - CLICK : 0;
-    }
-    await Promise.all(LOOPS.map(audio));
+    if (this.buffers.shots) this.offset = this._lead(this.buffers.shots);
+    await Promise.all([...LOOPS, 'purr', 'comb'].map(audio));
+    // the small dog, the cat and the calls for them: their own sprite, with the same marker click
+    try {
+      const more = await (await get('friends.json')).json();
+      await audio('friends');
+      const b = this.buffers.friends;
+      if (!b) return;
+      const lead = this._lead(b);
+      for (const [name, list] of Object.entries(more.sprite)) this.index.sprite[name] = list.map(([from, length]) => [from + lead, length, 'friends']);
+      Object.assign(this.index.loops, more.loops);
+    } catch { /* silent without them */ }
+  }
+
+  /** AAC decoders disagree about leading padding, so it is measured from the click. */
+  _lead(buffer) {
+    const d = buffer.getChannelData(0), n = Math.min(d.length, Math.round(buffer.sampleRate * 0.2));
+    let at = 0, top = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(d[i]) > top) { top = Math.abs(d[i]); at = i; }
+    return top > 0.3 ? at / buffer.sampleRate - CLICK : 0;
   }
 
   /** Call inside a tap or key press. A context may be passed in to render offline. */
@@ -233,11 +248,17 @@ export class Sound {
 
   _source(take, rate, when, to) {
     const s = this.ctx.createBufferSource();
-    s.buffer = this.buffers.shots;
+    const [buffer, from] = this._where(take);
+    s.buffer = buffer;
     s.playbackRate.value = rate;
     s.connect(to);
-    s.start(when, Math.max(0, take[0] + this.offset), take[1]);
+    s.start(when, from, take[1]);
     return s;
+  }
+
+  /** The file a take is in, and where it starts there; takes outside the one-shot file name theirs. */
+  _where([from, , file]) {
+    return file ? [this.buffers[file], Math.max(0, from)] : [this.buffers.shots, Math.max(0, from + this.offset)];
   }
 
   /** A one-off with its own level and place. */
@@ -328,7 +349,7 @@ export class Sound {
     this.counts.breath++;
   }
 
-  /** The horse's and the dog's voices and mouth noises, and the whistle; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
+  /** The animals' voices and mouth noises, and the whistles and call for them; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
   play(name, { far = 0, pan = 0, rate = 1, level = 1 } = {}) {
     if (!VOICE[name] || !(level > 0) || !(rate > 0)) return null;
     const kind = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
@@ -404,6 +425,31 @@ export class Sound {
     this._pantAt = when + take[1] / rate - 0.06; // the fades overlap, so there is no hole between takes
   }
 
+  /** Call every frame: level 0..1 is how contented the cat is, far in meters. A seamless loop that only runs while heard. */
+  purr(level = 0, far = 0, pan = 0) {
+    if (!this._live()) return;
+    const c = this.ctx, now = c.currentTime, soft = clamp(level, 0, 1), on = soft > 0.02 && far < 20;
+    let p = this._purr;
+    if (!p) {
+      const buffer = this.buffers.purr, loop = this.index.loops.purr;
+      if (!on || !buffer || !loop) return;
+      const [from, length] = loop, source = c.createBufferSource(), out = c.createGain(), side = c.createStereoPanner ? c.createStereoPanner() : null;
+      source.buffer = buffer; source.loop = true; source.loopStart = from; source.loopEnd = from + length;
+      out.gain.value = 0;
+      source.connect(out);
+      if (side) { out.connect(side); side.connect(this.horseBus); } else out.connect(this.horseBus);
+      source.onended = () => { source.disconnect(); out.disconnect(); side?.disconnect(); };
+      source.start(now, from + between(0, length));
+      p = this._purr = { source, out, side };
+      this._purrSet = 0;
+    }
+    if (on && now < this._purrSet) return;
+    this._purrSet = now + 0.08;
+    p.out.gain.setTargetAtTime(on ? (0.25 + 0.65 * soft) / (1 + Math.max(0, far) / 3) : 0, now, on ? 0.15 : 0.1);
+    p.side?.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.1);
+    if (!on) { p.source.stop(now + 0.6); this._purr = null; }
+  }
+
   /** One stroke of a hand through his coat; calls while a stroke is still sounding are ignored. */
   rub(strength = 0.6) {
     if (!this._live() || this.ctx.currentTime < this._rubAt) return;
@@ -416,7 +462,7 @@ export class Sound {
   _envelope(take) {
     let env = this._envelopes.get(take);
     if (env || !this.buffers.shots) return env || null;
-    const b = this.buffers.shots, d = b.getChannelData(0), step = STEP * b.sampleRate, from = Math.max(0, take[0] + this.offset) * b.sampleRate;
+    const [b, start] = this._where(take), d = b.getChannelData(0), step = STEP * b.sampleRate, from = start * b.sampleRate;
     env = new Float32Array(Math.ceil(take[1] / STEP));
     let held = 0, top = 1e-9;
     for (let k = 0; k < env.length; k++) {
@@ -433,12 +479,30 @@ export class Sound {
     return env;
   }
 
-  /** One stroke of the brush down his coat; calls while a stroke is still sounding are ignored. */
+  /** The brush going through his coat, like a comb through hair: call as it moves, strength 0..1 with its speed. It falls silent by itself when the calls stop. */
   brush(strength = 0.6) {
-    if (!this._live() || this.ctx.currentTime < this._brushAt) return; // the hand reports many times a second: one stroke at a time
-    const s = clamp(strength, 0, 1);
-    this._brushAt = this.ctx.currentTime + between(0.3, 0.38) - 0.08 * s;
-    this._shot('brush', 0.25 + 0.55 * s, between(-0.12, 0.12), between(0.9, 1.02) + 0.12 * s, this.horseBus);
+    if (!this._live()) return;
+    const c = this.ctx, now = c.currentTime, s = clamp(strength, 0, 1);
+    let p = this._comb;
+    if (!p) {
+      const buffer = this.buffers.comb, loop = this.index.loops.comb;
+      if (!buffer || !loop) return;
+      const [from, length] = loop, source = c.createBufferSource(), out = c.createGain(), soft = c.createBiquadFilter();
+      source.buffer = buffer; source.loop = true; source.loopStart = from; source.loopEnd = from + length;
+      soft.type = 'lowpass'; soft.frequency.value = 4000; out.gain.value = 0;
+      source.connect(soft); soft.connect(out); out.connect(this.horseBus);
+      source.onended = () => { source.disconnect(); soft.disconnect(); out.disconnect(); };
+      source.start(now, from + between(0, length));
+      p = this._comb = { source, out, soft };
+    }
+    // faster strokes pass more hairs a second: higher, brighter, louder. A slow one is nearly a whisper
+    p.source.playbackRate.setTargetAtTime(0.72 + 0.5 * s, now, 0.05);
+    p.soft.frequency.setTargetAtTime(2600 + 6500 * s, now, 0.05);
+    p.out.gain.cancelScheduledValues(now);
+    p.out.gain.setTargetAtTime(0.05 + 0.30 * s, now, 0.03);
+    p.out.gain.setTargetAtTime(0, now + 0.09, 0.045); // the hand has stopped or turned
+    clearTimeout(this._combEnd);
+    this._combEnd = setTimeout(() => { p.source.stop(); this._comb = null; }, 1500);
   }
 
   /** A soft rumble of other hooves, far in meters. Lasts about a second; call as often as you like while they run. */

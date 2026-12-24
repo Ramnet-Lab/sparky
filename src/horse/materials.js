@@ -35,7 +35,7 @@ class StrandLightingModel extends THREE.PhongLightingModel {
     const nl = dot(N, L);
     const w = float(this.wrap);
     const diff = clamp(nl.add(w).div(w.add(1)), 0, 1);
-    const velvet = clamp(dot(hairComb, L.sub(V)).mul(0.11).add(1), 0.82, 1.18); // nap turned to the light is paler, turned to the eye darker
+    const velvet = clamp(dot(hairComb, L.sub(V)).mul(0.05).add(1), 0.92, 1.08); // nap turned to the light is paler, turned to the eye darker
     reflectedLight.directDiffuse.addAssign(diff.mul(diff).mul(velvet).mul(lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI));
 
     const H = normalize(L.add(V));
@@ -99,11 +99,11 @@ const napOf = (nap, index) => {
   return { lie, turned, amount: vec2(max(n.x, 0).sqrt().mul(n.z), n.w) };
 };
 
-/** Brushed hair changes shade: sleek is paler and warm, lifted is deeper. Broken up fine, as fur takes a brush unevenly. */
+/** Brushed hair changes shade: sleek a touch paler, lifted a touch deeper, always the same gold. Broken up fine, as fur takes a brush unevenly. */
 const napShade = (c, amount) => {
   const p = positionGeometry, grain = mx_noise_float(p.mul(42)).mul(0.4).add(mx_noise_float(p.mul(130)).mul(0.5)).add(mx_noise_float(p.mul(380)).mul(0.25)).add(1);
   const a = smoothstep(0.04, 1, amount.mul(grain)); // feathered, hair by hair, at the edge of a stroke
-  return mix(c, c.mul(1.42).add(vec3(0.075, 0.056, 0.030)), a.x).mul(mix(vec3(1), vec3(0.58, 0.50, 0.43), a.y));
+  return mix(c, c.mul(1.10).add(vec3(0.014, 0.010, 0.005)), a.x).mul(mix(vec3(1), vec3(0.88, 0.86, 0.83), a.y));
 };
 
 export function makeCoat(maps, { shell = 0, shells = 1, nap } = {}) {
@@ -123,7 +123,7 @@ export function makeCoat(maps, { shell = 0, shells = 1, nap } = {}) {
     hairGloss.assign(float(mix(aux.r.mul(strand.mul(1.1).add(0.8)).mul(0.62), 2.2, wet)).mul(0.55));
     hairThin.assign(shell ? 0.5 : 0);
     hairComb.assign(turned);
-    hairGloss.mulAssign(clamp(amount.x.mul(1.3).add(1).sub(amount.y.mul(1.4)), 0.12, 2.4));
+    hairGloss.mulAssign(clamp(amount.x.mul(0.45).add(1).sub(amount.y.mul(0.5)), 0.5, 1.5));
     const c = napShade(tint.rgb.mul(strand.mul(mix(0.10, 0.20, near)).add(1)).mul(mix(1, 0.55, wet)), amount).toVar();
     c.assign(mix(c, vec3(0.42, 0.30, 0.19), coatUniforms.dust.mul(smoothstep(0.75, 0.1, p.y)).mul(0.6)));
     if (shell) c.mulAssign(k.mul(0.22).add(0.86));

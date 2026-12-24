@@ -24,9 +24,11 @@ export class Cuervo {
     this.speed = 0; this.spin = 0; this.doing = 'follow'; this.t = 0; this.long = 9; this.part = 0; this.side = -1; this.goal = new THREE.Vector3(); this.eyed = new THREE.Vector3(); this.puff = 0; this.last = '';
     this.called = 0; // 0 his own dog, 1 on his way, 2 here with her
     this.love = 0; this.touch = 0; this.spot = null; this.quiet = 0; this.want = 'stand'; this.held = 0;
+    this.lean = 1; this.hits = 0; this.near = 0; this.over = true; this.sweet = null;
     this.voice = null; this.next = { sniff: 0, bark: 0, lick: 4, lap: 0, tilt: 3, print: 0 };
     this.far = 0; this.pan = 0; this.old = { x: 0, z: 0 };
     this.onNews = null; // ('here' | 'gone' | 'bark' | 'whistled')
+    this.her = null; // set by the game: her on her own feet ({ on, place, yaw, speed }); while on, a whistle means her, not the horse
     this.body.onPaw = (leg, speed) => this.paw(leg, speed);
     onShift((dx, dz) => { this.body.shift(dx, dz); this.goal.x += dx; this.goal.z += dz; this.old.x += dx; this.old.z += dz; });
   }
@@ -63,13 +65,19 @@ export class Cuervo {
   /** A hand on him, at a point of his resting body. */
   rub({ rest, speed }) {
     if (this.called !== 2) { this.called = 2; this.held = 0; this.begin('stay', 1e9); this.onNews?.('here'); }
+    if (!this.sweet || this.quiet > 2.5) this.fresh(); // a new scratch: his best spot has moved, and so has his mood
     this.touch = 0.5; this.quiet = 0;
     this.love = Math.min(1, this.love + clamp(speed, 0.05, 1) * 0.011);
     const { x, y, z } = rest;
     this.body.side = this.want === 'belly' || this.body.pose === 'belly' ? this.body.side : Math.abs(x) > 0.03 ? Math.sign(x) : this.body.side;
     this.spot = z > 0.28 && y > 0.66 ? (y > 0.83 ? 'ears' : z > 0.38 ? 'chin' : 'cheek') : y < 0.3 ? 'leg' : z < -0.2 && y > 0.42 ? 'rump' : z > 0.08 && y < 0.6 ? 'chest' : y < 0.44 ? 'belly' : 'back';
     this.sound.rub(clamp(speed / 0.8, 0.15, 1));
+    // how near she is to it: on his chest, or along his ribs and belly
+    const [chest, ribs] = this.sweet, d = Math.min(Math.hypot(Math.abs(x) - chest[0], y - chest[1], z - chest[2]), Math.hypot(Math.abs(x) - ribs[0], y - ribs[1], z - ribs[2]));
+    this.near = 1 - soft(d, 0.055, 0.12);
   }
+
+  fresh() { this.sweet = [[0.02 + R() * 0.05, 0.40 + R() * 0.12, 0.20 + R() * 0.05], [0.05 + R() * 0.06, 0.36 + R() * 0.05, -0.12 + R() * 0.16]]; this.over = R() < 0.4; this.hits = 0; }
 
   // ---------------------------------------------------------------- getting about
   /** Runs for a place. Returns how far off it is. */
@@ -125,14 +133,14 @@ export class Cuervo {
     b.pose = i === 0 || j === 0 && i < 3 ? (j === 3 ? 'lie' : this.want) : line[i + Math.sign(j - i)]; this.held = 0;
   }
 
-  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.shake = 0; b.legs.forEach((l) => { l.pull = 0; }); this.lapping = false; }
+  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.shake = 0; b.bean = 0; b.sky = 0; b.kick = 0; b.legs.forEach((l) => { l.pull = 0; l.paddle = 0; }); this.lapping = false; }
 
   /** What next? He leans to play when he is fresh and to lying down when he is not. */
   choose() {
     const s = this.stride, p = this.place, still = s.speed < 0.5;
     if (!still) { const r = R(); this.side = R() < 0.72 ? this.side : -this.side; return r < 0.60 ? this.begin('follow', 7 + R() * 9) : r < 0.80 && this.puff < 0.6 ? this.begin('scout', 9) : this.begin('sniff', 3.5); }
     const pool = this.last !== 'drink' && pondsNear(p.x + origin.x, p.z + origin.z, 34)[0];
-    const odds = { sniff: 3, zoom: 2.6 * (1 - this.puff) ** 2, bow: 2.2 * (1 - this.puff), watch: 1.4 + this.puff, rest: 0.4 + 4 * this.puff, box: 1.1 * (1 - this.puff), roll: 0.9, shake: 0.7, stretch: this.puff < 0.2 ? 0.7 : 0, drink: pool ? 1 + 2.5 * this.puff : 0 };
+    const odds = { sniff: 3, zoom: 2.6 * (1 - this.puff) ** 2, bow: 2.2 * (1 - this.puff), watch: 1.4 + this.puff, rest: 0.4 + 4 * this.puff, box: 1.1 * (1 - this.puff), roll: 0.9, stretch: this.puff < 0.2 ? 0.7 : 0, drink: pool ? 1 + 2.5 * this.puff : 0 };
     delete odds[this.doing];
     let r = R() * Object.values(odds).reduce((a, b) => a + b, 0), pick = 'sniff';
     for (const [k, o] of Object.entries(odds)) if ((r -= o) < 0) { pick = k; break; }
@@ -180,6 +188,17 @@ export class Cuervo {
 
   // ---------------------------------------------------------------- with the horse
   follow(dt, away) { // at his side, a little ahead or behind as the mood takes him
+    const h = this.her;
+    if (this.called && h?.on) { // heel: beside her, at her pace
+      const sin = Math.sin(h.yaw), cos = Math.cos(h.yaw), out = this.lean * 0.8, x = h.place.x + cos * out + sin * 0.35, z = h.place.z - sin * out + cos * 0.35, p = this.place;
+      this.goal.set(x, 0, z); this.body.wag = 0.8;
+      this.body.look = this.eyed.set(h.place.x, h.place.y + 1.3, h.place.z);
+      if (h.speed < 0.3) { this.go(h.place.x, h.place.z, 3, 1.25); return; }
+      const d = this.go(x, z, TOP, 0.2), along = (x - p.x) * sin + (z - p.z) * cos;
+      this.course = Math.atan2(x - p.x + sin * h.speed * 0.6, z - p.z + cos * h.speed * 0.6);
+      this.wish = clamp(h.speed + along * 1.5 + Math.max(0, d - 2), 0, TOP);
+      return;
+    }
     const s = this.stride, t = this.t + this.long, sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), out = this.side * (1.75 + 0.35 * Math.sin(t * 0.5) + s.speed * 0.07), on = 0.5 + 1.0 * Math.sin(t * 0.37) + s.speed * 0.12;
     const lead = 0.45, x = s.place.x + sin * (on + s.speed * lead) + cos * out, z = s.place.z + cos * (on + s.speed * lead) - sin * out, p = this.place;
     this.goal.set(x, 0, z);
@@ -283,39 +302,93 @@ export class Cuervo {
     b.look = this.eyed.set(c.x, c.y - 0.25, c.z); b.wag = 1; b.hark = 1;
     if (this.t < this.wait) { this.goal.copy(p); return; } // his head comes up: was that for me?
     if (!this.spotted) { this.spotted = true; if (this.far > 9 || R() < 0.4) this.bark(); }
+    const h = this.her;
+    if (h?.on) { // to her: a step in front, a bit to one side where she can see him
+      let x = 0, z = 0;
+      for (const a of [-0.3, 0.3, -0.7, 0.7, -1.2, 1.2, 2.2, -2.2, Math.PI]) {
+        x = h.place.x + Math.sin(h.yaw + a) * 1.2; z = h.place.z + Math.cos(h.yaw + a) * 1.2;
+        this.path.around(x, z, 3);
+        // not in the water, not in or beyond a wall, and not where the horse stands: he could never get there
+        const hx = Math.sin(s.yaw), hz = Math.cos(s.yaw), taken = [-0.75, 0, 0.75, 1.3].some((k) => Math.hypot(x - s.place.x - hx * k, z - s.place.z - hz * k) < 0.8);
+        if (!taken && deep(x, z) < 0.3 && this.path.clear(x, z, 0, 0.6) > 0.5 && this.path.clear(x, z, Math.PI, 0.6) > 0.5 && this.path.clear(h.place.x, h.place.z, h.yaw + a, 1.2) >= 1.2) break;
+      }
+      this.goal.set(x, 0, z);
+      // he knows no way round a long wall: still not there, and out of her sight, he comes up from behind her
+      if (this.t > 7 && Math.hypot(h.place.x - p.x, h.place.z - p.z) > 2) {
+        v.copy(p); v.y += 0.4; v.project(this.camera);
+        const dist = Math.hypot(p.x - h.place.x, p.z - h.place.z);
+        this.path.around(h.place.x, h.place.z, Math.max(7, dist));
+        if (v.z > 1 || Math.abs(v.x) > 1.1 || this.path.clear(h.place.x, h.place.z, Math.atan2(p.x - h.place.x, p.z - h.place.z), dist) < dist - 0.3) for (const a of [Math.PI, 2.5, -2.5, 1.7, -1.7]) {
+          const bx = h.place.x + Math.sin(h.yaw + a) * 4, bz = h.place.z + Math.cos(h.yaw + a) * 4;
+          if (deep(bx, bz) > 0.1 || this.path.clear(h.place.x, h.place.z, h.yaw + a, 4.6) < 4.5) continue;
+          this.put(bx, bz, h.yaw + a + Math.PI); this.speed = 4; this.t = this.wait; return;
+        }
+      }
+      // goes round her, not through her
+      const dx = x - p.x, dz = z - p.z, l = dx * dx + dz * dz || 1, t = clamp(((h.place.x - p.x) * dx + (h.place.z - p.z) * dz) / l, 0, 1), ox = p.x + dx * t - h.place.x, oz = p.z + dz * t - h.place.z, o = Math.hypot(ox, oz);
+      if (o < 0.7 && t < 0.95) { const m = Math.sqrt(l), k = ox * -dz + oz * dx < 0 ? -1 : 1; this.go(h.place.x - (dz / m) * k * 1.1, h.place.z + (dx / m) * k * 1.1, 11.5, 0.1); return; }
+      if (this.go(x, z, 11.5, 0.2) < 0.35 || (this.stuck > 0.8 || this.t > 8) && Math.hypot(h.place.x - p.x, h.place.z - p.z) < 3) { this.called = 2; this.quiet = 0; this.lean = -1; this.heel = false; this.begin('stay', 1e9); this.onNews?.('here'); }
+      return;
+    }
     const riding = s.speed > 0.8, flat = Math.atan2(c.x - s.place.x, c.z - s.place.z), base = Math.hypot(c.x - s.place.x, c.z - s.place.z) < 1.4 ? s.yaw + 1.6 : flat;
     let best = null, least = 1e9;
     for (const a of [0.55, -0.55, 0.95, -0.95, 1.4, -1.4, 2]) { const x = s.place.x + Math.sin(base + a) * 2.5, z = s.place.z + Math.cos(base + a) * 2.5; if (deep(x, z) > 0.1) continue; const d = Math.hypot(x - p.x, z - p.z) + Math.abs(a) * 0.8; if (d < least) { this.path.around(x, z, 3); if (this.path.clear(x, z, 0, 0.6) < 0.5 || this.path.clear(x, z, Math.PI, 0.6) < 0.5) continue; least = d; best = [x, z]; } }
     if (riding) { this.follow(dt, 0); b.wag = 1; if (this.t > 14) this.free(); return; }
     if (!best) best = [s.place.x + Math.sin(base) * 3, s.place.z + Math.cos(base) * 3];
     this.goal.set(best[0], 0, best[1]);
-    if (this.go(best[0], best[1], 11.5, 0.3) < 0.55 || this.stuck > 0.8 && this.far < 7) { this.called = 2; this.quiet = 0; this.begin('stay', 1e9); this.onNews?.('here'); }
+    if (this.go(best[0], best[1], 11.5, 0.3) < 0.55 || this.stuck > 0.8 && this.far < 7) { this.called = 2; this.quiet = 0; this.lean = R() < 0.5 ? 1 : -1; this.begin('stay', 1e9); this.onNews?.('here'); }
   }
 
   /** With her: he wriggles, sits, and lets himself be rubbed until he is a puddle. */
   stay(dt) {
+    const h = this.her;
+    if (h?.on) { // she walks off: he goes with her, and sits again when she stops
+      // by her side his nose and his rump stay out of walls, rails and trunks too, however he turns or sits
+      const q = this.place, sx = Math.sin(this.body.yaw), sz = Math.cos(this.body.yaw);
+      this.path.around(q.x, q.z, 2);
+      for (const a of [-0.27, 0, 0.27]) {
+        const out = (cx, cz, r) => { const x = q.x + sx * a - cx, z = q.z + sz * a - cz, l = Math.hypot(x, z); if (l < r && l > 1e-4) { const k = Math.min(r - l, 2.4 * dt) / l; q.x += x * k; q.z += z * k; } };
+        for (const o of this.path.trunks) out(o.x, o.z, o.r + 0.17);
+        for (const o of this.path.close) {
+          const x = q.x + sx * a, z = q.z + sz * a, ex = o.hx - Math.abs(x - o.x), ez = o.hz - Math.abs(z - o.z);
+          if (ex > 0 && ez > 0) { if (ex < ez) q.x += Math.sign(x - o.x) * Math.min(ex + 0.17, 2.4 * dt); else q.z += Math.sign(z - o.z) * Math.min(ez + 0.17, 2.4 * dt); }
+          else out(clamp(x, o.x - o.hx, o.x + o.hx), clamp(z, o.z - o.hz, o.z + o.hz), 0.17);
+        }
+      }
+      const d = Math.hypot(h.place.x - this.place.x, h.place.z - this.place.z);
+      this.heel = h.speed > 0.3 || d > (this.heel ? 1.6 : 2.4);
+      if (this.heel) { const b = this.body; this.want = 'stand'; b.bean = 0; b.kick = 0; b.sky = 0; this.t = Math.max(this.t, 4.2); this.quiet = 0; this.follow(dt, 0); return; }
+    }
     const b = this.body, c = this.camera.position, T = this.next, rubbed = this.touch > 0, spot = rubbed ? this.spot : null, down = b.pose === 'belly' || this.want === 'belly';
     this.goal.copy(this.place); this.quiet += dt;
     this.love = Math.max(0, this.love - dt * (rubbed ? 0 : 0.035));
     if (!down) b.look = this.eyed.set(c.x, c.y - 0.2, c.z);
     b.wag = rubbed ? 0.9 : 0.6;
     const t = this.t;
-    if (t < 2.6 && !rubbed) { b.wiggle = lerp(b.wiggle, 1, ease(dt, 9)); b.wag = 1; this.face(c.x + Math.cos(b.yaw) * Math.sin(t * 4) * 1.2, c.z - Math.sin(b.yaw) * Math.sin(t * 4) * 1.2); if (!this.part && t > 0.5) { this.part = 1; this.say(R() < 0.5 ? 'whine' : 'woo', { level: 0.7 }); } }
-    else if (!down && b.pose !== 'lie') { const off = near(Math.atan2(c.x - this.place.x, c.z - this.place.z) - b.yaw); if (Math.abs(off) > 0.9 && !rubbed) { this.want = 'stand'; this.face(c.x, c.z); } else if (Math.abs(off) < 0.5 || rubbed) this.want = this.love > 0.35 && spot === 'rump' ? 'stand' : 'sit'; else if (this.want === 'stand') this.face(c.x, c.z); }
+    b.bean = 0;
+    if (t < 4.2 && !rubbed) { // so glad that he folds up sideways, his face and his rump both turned to her, first on one side and then on the other
+      b.wiggle = lerp(b.wiggle, 1, ease(dt, 9)); b.wag = 1;
+      const way = t < 0.35 ? 0 : (Math.floor((t - 0.35) / 0.95) % 2 ? -1 : 1) * this.lean; b.bean = way * (t > 3.7 ? 0 : 1);
+      this.turn = near(Math.atan2(c.x - this.place.x, c.z - this.place.z) + way * 0.55 - b.yaw) * 0.8; if (!this.part && t > 0.5) { this.part = 1; this.say(R() < 0.5 ? 'whine' : 'woo', { level: 0.7 }); } }
+    else if (!down && b.pose !== 'lie') { const off = near(Math.atan2(c.x - this.place.x, c.z - this.place.z) - b.yaw); if (Math.abs(off) > 0.9 && !rubbed) { this.want = 'stand'; this.face(c.x, c.z); } else if (Math.abs(off) < 0.5 || rubbed) this.want = spot === 'rump' ? 'stand' : 'sit'; else if (this.want === 'stand') this.face(c.x, c.z); }
     // over he goes, belly up, once he has had enough rubbing to melt
-    if (rubbed && !down && (this.love > 0.62 || this.love > 0.34 && (spot === 'belly' || spot === 'chest')) && t > 3) { this.want = 'belly'; const across = Math.sin(b.yaw) * (c.z - this.place.z) - Math.cos(b.yaw) * (c.x - this.place.x); b.side = across > 0 ? 1 : -1; this.bellied = 0; this.say('grunt'); }
+    if (rubbed && !down && this.over && (this.love > 0.62 || this.love > 0.34 && (spot === 'belly' || spot === 'chest')) && this.hits < 0.1 && t > 3) { this.want = 'belly'; const across = Math.sin(b.yaw) * (c.z - this.place.z) - Math.cos(b.yaw) * (c.x - this.place.x); b.side = across > 0 ? 1 : -1; this.bellied = 0; this.say('grunt'); }
     if (down) { this.bellied = (this.bellied ?? 0) + dt; if (rubbed) this.bellied = Math.min(this.bellied, 3); if (this.bellied > 9) { this.want = this.love > 0.2 ? 'lie' : 'sit'; this.love = Math.min(this.love, 0.3); } }
     // each place has its own delight
-    b.kick = lerp(b.kick, down && rubbed ? 1 : 0, ease(dt, rubbed ? 9 : 3));
+    const right = rubbed && (spot === 'chest' || spot === 'belly') ? this.near : 0; this.hits = right > 0.3 ? Math.min(1, this.hits + dt * 1.6) : Math.max(0, this.hits - dt * 2.2);
+    const going = soft(this.hits, 0.15, 0.7), seated = b.pose === 'sit' && b.s.squat.v > 0.8;
+    b.kick = lerp(b.kick, going * (down || seated ? 1 : 0), ease(dt, 9)); // that is the spot: his leg goes by itself
+    b.legs.forEach((l) => { if (!l.k) l.paddle = lerp(l.paddle, seated && l.s === b.side ? going : 0, ease(dt, 10)); });
+    b.sky = seated ? soft(this.hits, 0.35, 1) : 0; // and up goes his chin
     b.squint = lerp(b.squint, spot === 'ears' || spot === 'cheek' ? 1 : rubbed ? 0.55 : 0, ease(dt, 5));
     b.tilt = spot === 'ears' || spot === 'cheek' ? -this.body.side * 0.30 : rubbed || down ? 0 : b.tilt;
-    if (spot === 'rump') b.wiggle = lerp(b.wiggle, 0.8, ease(dt, 6));
+    if (spot === 'rump') { b.wiggle = lerp(b.wiggle, 1, ease(dt, 6)); b.wag = 1; b.bean = 0.35 * b.side; }
     if (!rubbed && !down) { T.tilt -= dt; if (T.tilt < 0) { T.tilt = 1.8 + R() * 3; b.tilt = b.tilt ? 0 : (R() < 0.5 ? 1 : -1) * 0.38; } }
     T.lick -= dt; if (T.lick < 0) { T.lick = (rubbed ? 3 : 7) + R() * 5; this.licking = 0.9; if (rubbed) this.say(R() < 0.7 ? 'grunt' : 'whine', { level: 0.7 }); }
     this.licking = Math.max(0, (this.licking ?? 0) - dt); b.lick = this.licking > 0 && !b.pant ? Math.max(0, Math.sin(this.licking * 11)) * 0.8 : 0;
     if (!rubbed && !down && this.quiet > 7 && t > 8 && !this.asked) { this.asked = 1; this.askT = 0; } // a paw: well?
     if (this.asked === 1) { this.askT += dt; if (b.pose !== 'sit' || this.askT > 1.5) { this.asked = 2; b.legs.forEach((l) => { l.pull = 0; }); b.box = 0; } else { const l = b.legs.find((q) => q.k && q.s === b.side); l.pull = this.askT < 1.1 ? 1 : 0; b.box = Math.max(0, Math.sin(this.askT * 5.5)) * 0.8; } }
     if (rubbed) this.asked = 0;
-    if (this.quiet > 40) this.free();
+    if (this.quiet > 40 && !h?.on) this.free(); // on foot he stays with her until she sends him off
   }
 }
