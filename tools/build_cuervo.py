@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import cuervo_coat as C
 import cuervo_mesh as M
 import cuervo_shape as S
+import cuervo_skin
 
 ss = M.ss
 FAST = "fast" in sys.argv
@@ -368,6 +369,7 @@ def from_skin(p):
 
 
 W = from_skin(co)
+cuervo_skin.limbs(co, tri, W, IX)  # which skin goes with the legs: see tools/cuervo_skin.py
 x, y, z = co.T
 ax = np.abs(x)
 # the skull is one bone from the back of the jaw forward

@@ -88,11 +88,11 @@ export class Dog {
     this.love = Math.min(1, this.love + clamp(speed, 0.05, 1) * 0.011);
     const k = this.body.k, x = rest.x / k.wide, y = rest.y / k.h, z = rest.z / k.len; // the same place on Cuervo
     this.body.side = this.want === 'belly' || this.body.pose === 'belly' ? this.body.side : Math.abs(x) > 0.03 ? Math.sign(x) : this.body.side;
-    this.spot = z > 0.28 && y > 0.66 ? (y > 0.83 ? 'ears' : z > 0.38 ? 'chin' : 'cheek') : y < 0.3 ? 'leg' : z < -0.2 && y > 0.42 ? 'rump' : z > 0.08 && y < 0.6 ? 'chest' : y < 0.44 ? 'belly' : 'back';
+    this.spot = z > 0.17 && y > 0.52 && (z < 0.33 || y < 0.66) ? 'neck' : z > 0.28 && y > 0.66 ? (y > 0.83 ? 'ears' : z > 0.38 ? 'chin' : 'cheek') : y < 0.3 ? 'leg' : z < -0.2 && y > 0.42 ? 'rump' : z > 0.08 && y < 0.6 ? 'chest' : y < 0.44 ? 'belly' : 'back';
     this.sound.rub(clamp(speed / 0.8, 0.15, 1));
     // how near she is to it: on his chest, or along his ribs and belly
     const [chest, ribs] = this.sweet, d = Math.min(Math.hypot(Math.abs(x) - chest[0], y - chest[1], z - chest[2]), Math.hypot(Math.abs(x) - ribs[0], y - ribs[1], z - ribs[2]));
-    this.near = 1 - soft(d, 0.055, 0.12);
+    this.near = this.spot === 'neck' ? 1 : 1 - soft(d, 0.055, 0.12); this.off = clamp(x / 0.05, -1, 1); // off: how far round to one side of him she is
   }
 
   fresh() { this.sweet = [[0.02 + R() * 0.05, 0.40 + R() * 0.12, 0.20 + R() * 0.05], [0.05 + R() * 0.06, 0.36 + R() * 0.05, -0.12 + R() * 0.16]]; this.over = R() < 0.4; this.hits = 0; }
@@ -110,7 +110,7 @@ export class Dog {
   steer(dt) {
     const p = this.place, b = this.body, s = this.stride, u = this.speed;
     const up = b.pose === 'stand' || b.pose === 'tuck' || b.pose === 'drink', free = up && b.s.drop.v < 0.05 && b.s.air.v < 0.05 && Math.abs(b.s.pitch.v) < 0.2;
-    let want = free ? this.wish : 0, w = 0;
+    let want = free ? this.wish : 0, w = 0, head = free ? this.turn : 0;
     if (want > 0) {
       const reach = 1.6 + u * 0.75;
       this.path.around(p.x, p.z, reach + 4);
@@ -125,16 +125,16 @@ export class Dog {
       const lean = near(this.course - b.yaw) >= 0 ? 1 : -1, first = this.round && this.round.t > 0 ? this.round.s : lean;
       if (room < need) { for (let i = 1; i <= 13; i++) { let got = false; for (const k of [first, -first]) { const h = this.course + k * i * 0.2, r = open(h); if (r > room + 0.25) { room = r; pick = h; this.round = { s: k, t: 0.7 }; } if (room >= need) { got = true; break; } } if (got) break; } }
       if (this.round) this.round.t -= dt;
-      const off = near(pick - b.yaw), grip = Math.min(6.5, 8.6 / Math.max(u, 0.6));
+      const off = head = near(pick - b.yaw), grip = Math.min(2.6 + 0.4 * u, 7.6 / Math.max(u, 0.6));
       w = clamp(off * 7, -grip, grip);
       const ahead = open(b.yaw); // as fast as he can still stop, and slow enough to make the turn
       want = Math.min(want, Math.sqrt(2 * 6.5 * Math.max(0, ahead - 0.45)) + 0.25, Math.abs(off) > 0.5 ? Math.max(0.5, want * (1 - Math.min(0.88, (Math.abs(off) - 0.5) * 0.62)), Math.min(u * 0.86, 5)) : want);
       if (Math.abs(off) > 1.9 && u < 1.5) want = 0.25;
       this.stuck = want < 0.4 && Math.abs(off) < 0.6 ? (this.stuck ?? 0) + dt : 0;
-    } else if (free && Math.abs(this.turn) > 0.12) w = clamp(this.turn * 4.5, -4.2, 4.2);
+    } else if (free && Math.abs(this.turn) > 0.12) w = clamp(this.turn * 3.2, -2.6, 2.6);
     const push = want > u ? 6.5 * (1 - 0.45 * soft(u, 5, 13)) : 9;
     this.speed = clamp(want, u - push * dt, u + push * dt);
-    this.spin += clamp(w - this.spin, -34 * dt, 34 * dt);
+    const twist = 13 + 9 * soft(u, 0.5, 3); this.spin += clamp(w - this.spin, -twist * dt, twist * dt); b.heading = clamp(head, -1.2, 1.2); // he looks where he means to go, his shoulders go after his head, and the rest of him comes round
     b.update(dt, this.speed, this.spin);
     // whatever pushed him there, he is never inside a rail, a trunk or a leg of the horse
     const out = (cx, cz, r) => { const dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz); if (d < r && d > 1e-4) { const k = Math.min((r - d) / d, 2.4 * dt / d); p.x += dx * k; p.z += dz * k; } };
@@ -172,7 +172,7 @@ export class Dog {
     b.pose = i === 0 || j === 0 && i < 3 ? (j === 3 ? 'lie' : this.want) : line[i + Math.sign(j - i)]; this.held = 0;
   }
 
-  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.shake = 0; b.bean = 0; b.sky = 0; b.kick = 0; b.proud = 0; b.legs.forEach((l) => { l.pull = 0; l.paddle = 0; }); this.lapping = false; }
+  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.sky = 0; b.stretch = 0; b.shake = 0; b.bean = 0; b.sky = 0; b.kick = 0; b.proud = 0; b.legs.forEach((l) => { l.pull = 0; l.paddle = 0; }); this.lapping = false; }
 
   /** What next? He leans to play when he is fresh and to lying down when he is not. */
   choose() {
@@ -397,7 +397,7 @@ export class Dog {
       }
       const d = Math.hypot(h.place.x - this.place.x, h.place.z - this.place.z);
       this.heel = h.speed > 0.3 || d > (this.heel ? 1.6 : 2.4);
-      if (this.heel) { const b = this.body; this.want = 'stand'; b.bean = 0; b.kick = 0; b.sky = 0; this.t = Math.max(this.t, 4.2); this.quiet = 0; this.follow(dt, 0); return; }
+      if (this.heel) { const b = this.body; this.want = 'stand'; b.bean = 0; b.kick = 0; b.sky = 0; b.stretch = 0; this.t = Math.max(this.t, 4.2); this.quiet = 0; this.follow(dt, 0); return; }
     }
     const b = this.body, c = this.camera.position, T = this.next, rubbed = this.touch > 0, spot = rubbed ? this.spot : null, down = b.pose === 'belly' || this.want === 'belly';
     this.goal.copy(this.place); this.quiet += dt;
@@ -415,11 +415,14 @@ export class Dog {
     if (rubbed && !down && this.over && (this.love > 0.62 || this.love > 0.34 && (spot === 'belly' || spot === 'chest')) && this.hits < 0.1 && t > 3) { this.want = 'belly'; const across = Math.sin(b.yaw) * (c.z - this.place.z) - Math.cos(b.yaw) * (c.x - this.place.x); b.side = across > 0 ? 1 : -1; this.bellied = 0; this.utter('grunt'); }
     if (down) { this.bellied = (this.bellied ?? 0) + dt; if (rubbed) this.bellied = Math.min(this.bellied, 3); if (this.bellied > 9) { this.want = this.love > 0.2 ? 'lie' : 'sit'; this.love = Math.min(this.love, 0.3); } }
     // each place has its own delight
-    const right = rubbed && (spot === 'chest' || spot === 'belly') ? this.near : 0; this.hits = right > 0.3 ? Math.min(1, this.hits + dt * 1.6) : Math.max(0, this.hits - dt * 2.2);
+    const right = rubbed && (spot === 'chest' || spot === 'belly' || spot === 'neck') ? this.near : 0; this.hits = right > 0.3 ? Math.min(1, this.hits + dt * 1.6) : Math.max(0, this.hits - dt * 2.2);
     const going = soft(this.hits, 0.15, 0.7), seated = b.pose === 'sit' && b.s.squat.v > 0.8;
     b.kick = lerp(b.kick, going * (down || seated ? 1 : 0), ease(dt, 9)); // that is the spot: his leg goes by itself
     b.legs.forEach((l) => { if (!l.k) l.paddle = lerp(l.paddle, seated && l.s === b.side ? going : 0, ease(dt, 10)); });
-    b.sky = seated ? soft(this.hits, 0.35, 1) : 0; // and up goes his chin
+    // and up goes his chin; a hand on one side of his neck, and his face goes to the other, to stretch the skin for it
+    this.reaching = lerp(this.reaching ?? 0, spot === 'neck' || spot === 'chin' ? 1 : 0, ease(dt, spot ? 4 : 2));
+    b.sky = Math.max(seated ? soft(this.hits, 0.35, 1) : 0, this.reaching * (0.62 + 0.18 * Math.sin(t * 1.7) - 0.16 * Math.abs(b.stretch))) * (down ? 0 : 1);
+    b.stretch = lerp(b.stretch, spot === 'neck' && !down ? -this.off * 0.85 : 0, ease(dt, 5));
     b.squint = lerp(b.squint, spot === 'ears' || spot === 'cheek' ? 1 : rubbed ? 0.55 : 0, ease(dt, 5));
     b.tilt = spot === 'ears' || spot === 'cheek' ? -this.body.side * 0.30 : rubbed || down ? 0 : b.tilt;
     if (spot === 'rump') { b.wiggle = lerp(b.wiggle, 1, ease(dt, 6)); b.wag = 1; b.bean = 0.35 * b.side; }

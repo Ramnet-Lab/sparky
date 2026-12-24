@@ -462,7 +462,7 @@ function pet(x, y, kind) {
 hand.onStroke = (h) => {
   if (petting.dog) return petting.dog.rub(h);
   if (partOf(h.rest) === 'rump') groom.felt = groom.t;
-  habits.stroke({ part: partOf(h.rest), speed: h.speed });
+  habits.stroke({ part: partOf(h.rest), speed: h.speed, rest: h.rest });
   sound.rub(clamp(h.speed / 0.8, 0.15, 1));
 };
 input.claim = (e) => {

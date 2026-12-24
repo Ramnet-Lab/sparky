@@ -10,6 +10,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cuervo_coat as C
 import cuervo_shape as S
+import cuervo_skin
 import pet
 
 ss = pet.ss
@@ -79,6 +80,7 @@ for s in (1, -1):
 def weights(m):
     co, x, y, z, W, IX = m.co, m.x, m.y, m.z, m.W, m.IX
     ax = np.abs(x)
+    cuervo_skin.limbs(co, m.tri, W, IX)
     # the skull is one bone from the back of the jaw forward
     solid = ss(-0.325, -0.365, y) * ss(0.690, 0.715, z)
     solid = np.maximum(solid, ss(-0.375, -0.40, y))

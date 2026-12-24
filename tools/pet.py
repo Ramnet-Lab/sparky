@@ -19,7 +19,7 @@ build(name, how): how is a SimpleNamespace.
                      jaw(co) -> 0..1, where the jaw may move skin at all
   teeth            [(center, radii, point (0, 1 or -1), bone)]
   tongue           None or dict(root, length, z, rise, half, thick, groove, groove_w): y from root forward
-  weights(m)       hand-made weights over the heat: m.co, x, y, z, W, IX, take(bone, amount), JAWW, below, eyes, joints, blur(v, rounds)
+  weights(m)       hand-made weights over the heat: m.co, tri, x, y, z, W, IX, take(bone, amount), JAWW, below, eyes, joints, blur(v, rounds)
   voxel            remesh voxel of the ten-times shell the heat solver runs on
   flow(co)         -> (n, 3) which way the hair lies, before smoothing
   paint(P, N, eyes, hollow, hairs) -> (linear colors, masks with "bare")
@@ -374,7 +374,7 @@ def build(name, how):
         return v
 
     x, y, z = co.T
-    how.weights(SimpleNamespace(co=co, x=x, y=y, z=z, W=W, IX=IX, take=take, blur=blur, JAWW=JAWW, below=below, eyes=EYES, joints=J))
+    how.weights(SimpleNamespace(co=co, tri=tri, x=x, y=y, z=z, W=W, IX=IX, take=take, blur=blur, JAWW=JAWW, below=below, eyes=EYES, joints=J))
 
     # -------------------------------------------------------------- 5. which way the hair lies
     flow = how.flow(co)

@@ -160,7 +160,7 @@ export class Body {
     this.side = 1; // the side he rolls to, or strikes with
     this.lean = new Spring(); this.arc = new Spring(); this.gather = 0;
     this.gaze = { yaw: new Spring(), pitch: new Spring(), tilt: new Spring(), neck: new Spring() };
-    this.look = null; // a scene point
+    this.look = null; this.heading = 0; this.across = 0; this.pivot = 0; this.stepping = 0; // look: a scene point; heading: how far off to the side he means to go
     this.tilt = 0; this.nose = null; // nose: height above the ground he wants it at, or null
     this.dip = 0; this.wag = 0; this.wiggle = 0; this.excite = 0; this.breath = 0; this.mouth = new Spring(); this.gape = 0; this.pant = 0; this.shake = 0; this.kick = 0; this.box = 0; this.hop = 0; this.squint = 0; this.lick = 0; this.lap = 0;
     this.clock = Math.random() * 9; this.blink = 2; this.shut = 0;
@@ -169,7 +169,7 @@ export class Body {
     this.onPaw = null; this.wagging = 0; this.beat = 0; this.noseAt = V();
     this.eyes = { yaw: 0, pitch: 0, t: 0 };
     this.bean = 0; this.hips = new Spring(); this.wave = [0, 0, 0, 0, 0]; this.contact = { dy: 0, dp: 0, up: new Spring(), tip: new Spring(), head: 0, fall: 0 };
-    this.sky = 0; this.propped = 0; this.air = new Spring(); this.proud = 0; this.air2 = new Spring();
+    this.sky = 0; this.stretch = 0; this.away = new Spring(); this.propped = 0; this.air = new Spring(); this.proud = 0; this.air2 = new Spring();
     this.tail = bones.tail3 ? new Tail(this, coat) : null; // a nub is just wagged; a real tail is its own thing
     this.feel(coat, index);
   }
@@ -250,6 +250,9 @@ export class Body {
     const tight = soft(this.speed, 1, 6) * 0.42, K = this.k; // at speed his feet fall nearer the line he runs on
     let x = (l.home.x + s[0].v * l.s) * (1 - tight), z = l.home.z + s[1].v + (this.speed > 0.3 ? (l.k ? -0.035 : 0.055) * K.len * soft(this.speed, 0.3, 2) : 0);
     if (!l.k && this.hips.v) { const h = this.hips.v * 0.72, pin = 0.10 * K.len, zz = z + pin, sh = Math.sin(h), ch = Math.cos(h); [x, z] = [x * ch + zz * sh, zz * ch - x * sh - pin]; } // his hind feet go where his hips go
+    const turn = this.arc.v * (l.k ? 1.15 : -0.8), st = Math.sin(turn), ct = Math.cos(turn); [x, z] = [x * ct + z * st, z * ct - x * st]; // a paw belongs under the end of him that carries it, and that end is turned with his back
+    x += Math.sin(this.lean.v) * 0.46 * K.h; // leaning into a turn, he runs with his feet out to the side of him
+    if (l.k) z += (l.s * this.spin < 0 ? 0.055 : -0.03) * K.len * this.pivot; // coming round, the outer paw crosses in front of the inner
     out.set(this.place.x + this.velocity.x * ahead + sin * z + cos * x, 0, this.place.z + this.velocity.z * ahead + cos * z - sin * x);
     out.y = this.ground(out.x, out.z);
     return out;
@@ -262,7 +265,10 @@ export class Body {
     this.units(1 / this.size);
     this.clock += dt;
     this.speed = speed; this.spin = spin; this.yaw = near(this.yaw + spin * dt);
-    this.velocity.set(Math.sin(this.yaw) * speed, 0, Math.cos(this.yaw) * speed);
+    // he comes round his haunches: slow, his hind feet mark time and his shoulders are carried round them
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw); this.across = spin * this.k.len * lerp(0.20, 0.07, soft(speed, 0.2, 2)); this.pivot = soft(Math.abs(spin), 0.4, 1.8) * (1 - soft(speed, 0.5, 1.6));
+    this.stepping = Math.hypot(speed, spin * 0.55 * this.k.len * (1 - soft(speed, 1, 3))); // how fast his forefeet have to travel
+    this.velocity.set(sin * speed + cos * this.across, 0, cos * speed - sin * this.across);
     this.place.addScaledVector(this.velocity, dt);
     const P = POSES[this.pose], S = this.s, K = this.k;
     for (const k of Object.keys(STAND)) if (k !== 'time') { if (Array.isArray(P[k])) { S[k][0].to(P[k][0] * K.wide, dt, P.time * 0.5); S[k][1].to(P[k][1] * K.len, dt, P.time * 0.5); } else S[k].to(k === 'roll' || k === 'bend' ? P[k] * this.side : k === 'drop' ? P[k] * K.h : k === 'back' ? P[k] * K.len : P[k], dt, P.time); }
@@ -278,7 +284,7 @@ export class Body {
 
   // ---------------------------------------------------------------- where the paws go
   walk(dt) {
-    const u = this.speed, legs = this.legs, still = u < 0.12 && this.pose !== 'tuck';
+    const u = this.stepping, legs = this.legs, still = this.speed < 0.12 && Math.abs(this.spin) < 0.35 && this.pose !== 'tuck';
     if (still && this.going && legs.every((l) => l.down || l.free)) this.going = false;
     if (!still && !this.going && this.s.air.v < 0.1) { this.going = true; legs.forEach((l, i) => { l.step = null; l.p = l.down ? Math.min(frac(this.phase + this.order[i]), 0.55) : 0.7; }); }
     this.gait = !this.going ? 'stand' : u < 1.45 ? 'walk' : u < 3.6 ? 'trot' : u < 5.8 ? 'canter' : 'gallop';
@@ -328,10 +334,10 @@ export class Body {
 
   /** A paw swung forward at a run. He carries it, so its way is drawn from where he is: it leaves with the ground, is caught up, and meets the ground already moving back with it. */
   swing(l, w, long, half, high) {
-    const u = this.speed, r = this.spin, s = Math.sin(this.yaw), c = Math.cos(this.yaw), e = w * w * (3 - 2 * w), tau = Math.min(0.028, 0.085 * this.k.leg / Math.max(u, 0.1), long * 0.2);
+    const u = this.speed, r = this.spin, y = this.across, s = Math.sin(this.yaw), c = Math.cos(this.yaw), e = w * w * (3 - 2 * w), tau = Math.min(0.028, 0.085 * this.k.leg / Math.max(this.stepping, 0.1), long * 0.2);
     this.home(l, l.to); this.local(l.to, a1); // where that paw belongs, half a stance before
-    const zz = a1.z + u * half, tx = a1.x + r * half * zz, tz = zz - r * half * a1.x, o = tau * (1 - Math.exp(-w * long / tau)) * (1 - e), i = -tau * (1 - Math.exp(-(1 - w) * long / tau)) * e;
-    const f = l.rel, x = lerp(f.x, tx, e) - r * f.z * o - r * tz * i, z = lerp(f.z, tz, e) + (r * f.x - u) * o + (r * tx - u) * i;
+    const zz = a1.z + u * half, tx = a1.x + r * half * zz + y * half, tz = zz - r * half * a1.x, o = tau * (1 - Math.exp(-w * long / tau)) * (1 - e), i = -tau * (1 - Math.exp(-(1 - w) * long / tau)) * e;
+    const f = l.rel, x = lerp(f.x, tx, e) - (r * f.z + y) * o - (r * tz + y) * i, z = lerp(f.z, tz, e) + (r * f.x - u) * o + (r * tx - u) * i + (l.k && l.s * r < 0 ? 0.075 * this.k.len * this.pivot * Math.sin(PI * w) : 0); // and swings round the leg he stands on, not through it
     l.lift = high * Math.sin(PI * Math.pow(w, 0.8)) ** 1.15;
     l.at.set(this.place.x + s * z + c * x, 0, this.place.z + c * z - s * x); l.at.y = this.ground(l.at.x, l.at.z) + l.lift;
     l.to.copy(l.at); l.air = Math.sin(PI * Math.min(1, w * 1.02));
@@ -376,11 +382,11 @@ export class Body {
     const hf = this.ground(x + sin * fz, z + cos * fz), hh = this.ground(x - sin * hz, z - cos * hz), hl = this.ground(x + cos * sx, z - sin * sx), hr = this.ground(x - cos * sx, z + sin * sx);
     const slope = L.pitch.to(-Math.atan((hf - hh) / (0.55 * len)), dt, 0.16), across = L.roll.to(Math.atan((hl - hr) / (0.24 * broad)) * 0.35, dt, 0.2);
     this.place.y = L.h.to((hf + hh) / 2, dt, this.fresh ? 1e-4 : 0.10);
-    const lean = this.lean.to(clamp(-Math.atan(u * this.spin / G) * 0.62, -0.42, 0.42), dt, 0.16);
+    const lean = this.lean.to(clamp(-Math.atan(u * this.spin / G) * 0.68, -0.44, 0.44), dt, 0.16);
     // his back folds and opens with his gallop: folded while the hind feet swing under him, long while they push
     const run = soft(u, 3.2, 8), swing = Math.cos(2 * PI * (this.phase + this.order[0] + 0.12)) * run;
     this.gather += (swing - this.gather) * ease(dt, 30);
-    const wig = Math.sin(this.beat) * Math.max(this.wiggle, 0.22 * this.wagging), turned = soft(Math.abs(S.roll.v), 0.5, 1.6), bean = this.hips.to(this.bean * (1 - turned), dt, 0.34), flex = S.flex.v + this.gather * 0.155 + 0.035 * run, bend = S.bend.v + this.arc.to(clamp(this.spin * 0.085, -0.2, 0.2) * (u > 0.12 ? 1 : 1.3), dt, 0.18) + wig * 0.20 * turned + (this.going && u < 3 ? Math.sin(2 * PI * this.phase) * 0.028 : 0);
+    const wig = Math.sin(this.beat) * Math.max(this.wiggle, 0.22 * this.wagging), turned = soft(Math.abs(S.roll.v), 0.5, 1.6), bean = this.hips.to(this.bean * (1 - turned), dt, 0.34), flex = S.flex.v + this.gather * 0.155 + 0.035 * run, bend = S.bend.v + this.arc.to(clamp(this.spin / Math.max(u, 0.9) * 0.13 + this.heading * 0.10, -0.27, 0.27), dt, 0.15) + wig * 0.20 * turned + (this.going && u < 3 ? Math.sin(2 * PI * this.phase) * 0.028 : 0);
     const roll = S.roll.v + lean + across, r = Math.abs(S.roll.v);
     // a shake starts at his nose and runs down his back: each part follows the one before it
     for (let i = 0; i < 5; i++) this.wave[i] += ((i ? this.wave[i - 1] : this.shake) - this.wave[i]) * ease(dt, 22);
@@ -590,12 +596,13 @@ export class Body {
   face(dt) {
     const { q, p, off, rest, s: S, gaze: g, hang: H } = this, u = this.speed, belly = soft(Math.abs(S.roll.v), 0.5, 1.6);
     // where he looks, from between his shoulders
-    let yaw = clamp(this.spin * 0.16, -0.6, 0.6), pitch = 0.04 + 0.10 * soft(u, 2, 8);
+    let yaw = clamp(this.spin * 0.12 + this.heading * 0.7, -0.9, 0.9), pitch = 0.04 + 0.10 * soft(u, 2, 8);
     if (this.look && !belly) {
       const it = this.size === 1 ? this.look : OFFSET.copy(this.look).divideScalar(this.size);
       const dx = it.x - this.place.x, dz = it.z - this.place.z, sin = Math.sin(this.yaw), cos = Math.cos(this.yaw), x = dx * cos - dz * sin, z = dx * sin + dz * cos - 0.3 * this.k.len;
       yaw = clamp(Math.atan2(x, z), -1.45, 1.45); pitch = clamp(-Math.atan2(it.y - this.place.y - (p.head.y || 0.78 * this.k.h), Math.hypot(x, z)), -0.75, 0.7);
     }
+    const away = this.away.to(this.stretch, dt, 0.32), turnOff = Math.min(1, Math.abs(away)); yaw = lerp(yaw, away * 0.95, turnOff); pitch = lerp(pitch, -0.12, turnOff); // he draws his neck out long for the hand: his face goes the other way
     const quick = this.shake > 0.05 ? 0.1 : 0.26;
     const gy = g.yaw.to(yaw, dt, quick), gp = g.pitch.to(pitch, dt, quick), tilt = g.tilt.to(this.tilt, dt, 0.28);
     if (this.nose !== null) this.dip = clamp(this.dip + clamp((this.noseAt.y - (this.place.y + this.nose / this.size)) * 5.5, -1.6, 2.6) * dt, 0, 2.1); else this.dip = Math.max(0, this.dip - dt * (0.4 + this.dip * 4));

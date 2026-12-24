@@ -21,6 +21,7 @@ export class Habits {
     this.blink = 2; this.lash = 1; this.fly = rand(6, 14); this.swat = 1; this.quiet = rand(20, 45);
     this.beat = 0; this.beats = 0; this.chews = 0; this.phase = 'bite'; this.held = 0;
     this.joy = 0; this.where = null; this.loved = 0; this.clock = rand(0, 99);
+    this.rubs = 0; this.from = 0; this.pull = { a: 0, v: 0, up: 0, vu: 0 }; // his neck drawn out long, away from the hand that scratches it
     this.itch = 0; this.poke = 0; this.spot = Math.random() < 0.5; // how good a scratch on the neck is
     this.sour = 0; this.wary = 0; this.shy = 1; this.dodge = { up: 0, vu: 0, side: 0, vs: 0 }; // what he thinks of a brush on his face
     this.ear = [{ at: 0, next: 1, to: 0 }, { at: 0, next: 2, to: 0 }];
@@ -46,6 +47,7 @@ export class Habits {
       return;
     }
     this.where = part; this.loved = 0.9;
+    if ((part === 'neck' || part === 'throat' || part === 'mane') && rest) { this.rubs = 1.1; this.from += (clamp(rest.x / 0.07, -1, 1) - this.from) * 0.12; } // which side of his neck the hand is on
     // under the throat he stretches up further the longer it goes on; on the side of the neck only when it happens to hit the spot
     if (part === 'throat' || (part === 'neck' || part === 'mane') && this.spot) this.itch = Math.min(1, this.itch + Math.min(speed, 1.2) * (part === 'throat' ? 0.042 : 0.02));
     this.joy = Math.min(1, this.joy + Math.min(speed, 1.2) * 0.012 * (part === 'rump' ? 2 : part === 'leg' ? 0.5 : 1));
@@ -122,6 +124,12 @@ export class Habits {
       if (this.sour > 0.9 && !this.voice && Math.random() < dt * 0.35) this.say(Math.random() < 0.6 ? 'snort' : 'shake');
     }
 
+    // scratched on one side of the neck he turns his head to the other and lifts it, so the skin lies stretched under the hand
+    this.rubs = Math.max(0, this.rubs - dt); if (!this.rubs) this.from *= Math.exp(-dt * 3);
+    const g = this.pull, on = still && this.rubs && !no ? 1 : 0;
+    g.v += ((-this.from * on - g.a) * 11 - g.v * 6) * dt; g.a += g.v * dt; g.vu += ((on * Math.min(1, this.joy * 6) - g.up) * 11 - g.vu * 6) * dt; g.up += g.vu * dt;
+    yaw += 0.62 * g.a; roll -= 0.10 * g.a; pitch -= 0.24 * g.up;
+
     if (ah > 0.01) { // the good spot: nose poked out and up, throat pulled long, lip long and twitching, eyes half shut
       pitch -= 0.48 * ah;
       const twitch = Math.sin(c * 21) * Math.max(0, noise(c * 1.1, 6.6) + 0.3);
@@ -152,7 +160,7 @@ export class Habits {
       this.say(s.speed > 6 ? 'snort' : still ? (bliss > 0.2 ? 'sigh' : r < 0.26 ? 'nicker' : r < 0.46 ? 'snort' : r < 0.6 ? 'yawn' : r < 0.78 ? 'shake' : r < 0.88 ? 'sigh' : 'whinny') : r < 0.45 ? 'snort' : r < 0.72 ? 'nicker' : 'whinny');
     }
     toss.yaw = yaw; toss.pitch += (pitch - toss.pitch) * (1 - Math.exp(-dt * 6)); toss.roll = roll;
-    toss.rise = 0.72 * d.up; // his whole neck carries it up
+    toss.rise = Math.max(0.72 * d.up, 0.62 * g.up); // his whole neck carries it up
     this.face.tail.swing = tail; this.face.tail.lift += (up - this.face.tail.lift) * (1 - Math.exp(-dt * 3));
     this.face.update(dt);
   }
