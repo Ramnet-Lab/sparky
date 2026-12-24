@@ -10,7 +10,7 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 | Keyboard | W A S D or arrows (S backs up), Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, J call Boozy, P photo, M sound |
 | Gamepad | Left stick, pull back to back up | Right stick | Y view, X jump or rear up, D-pad up call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
 
-There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
+There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze: he bites real blades off, and they stay short until they grow back.
 
 **Free look** puts you on your own feet. Walk with W A S D, the left thumb or the left stick (Shift, or the stick pushed all the way, to jog), and look about with the mouse, the right side of the screen or the right stick. Sparky stays by you while you are near, and wanders off when he has been left alone. Whistle and Cuervo runs to you, comes along when you walk off, and sits when you stop; stand still and you crouch down to him. Walk up to either of them to rub him or brush him. Change the view again to ride.
 
@@ -42,7 +42,7 @@ There is no looped animation sliding over a floor. His body is a mass that only 
 - Terrain, tracks, fences, woods and every blade of grass come from one seed and are built around him as he goes. The ground is put back under the origin every so often, so a long ride stays steady.
 - One wind moves the grass, the trees, his mane and the sound.
 - Ponds turn up every so often, with mirrored banks and cattails. He can wade or run through them, and the water slows him down.
-- A band of wild horses grazes somewhere out there. They look up, call back, and run if he comes at them too fast.
+- A band of wild horses grazes somewhere out there. They look up, call back, and run if he comes at them too fast. Each has a voice of its own, and when he catches sight of the mares he gives them his biggest neigh.
 - Every hoofbeat you hear is a hoof landing.
 - Trees, fences, the barn and the other horses are solid.
 - Songbirds and a hawk use the sky and the trees. Crows come down to feed on the ground and burst off when he gets close.

@@ -8,7 +8,7 @@ const CLICK = 0.0505; // where the marker click sits in the one-shot file, secon
 const HOOF = { grass: 1.3, dirt: 1.35, wood: 1.0 };
 const LOOSE = { dirt: ['grit', 1.25], grass: ['blades', 0.7] }; // what the hoof stirs up, and how loud
 // name -> [level, how much of the barn echo it picks up]
-const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1], sigh: [0.65, 1], yawn: [0.7, 1], sip: [0.6, 1], tear: [0.5, 1], chew: [0.65, 1] };
+const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], trumpet: [0.95, 1], nicker: [0.8, 1], shake: [0.6, 1], door: [0.7, 1], sigh: [0.65, 1], yawn: [0.7, 1], sip: [0.6, 1], tear: [0.5, 1], chew: [0.65, 1] };
 // the dog, and the person calling him; same [level, unused echo share] shape as above
 const DOG = { bark: [0.6, 1], woo: [0.65, 1], whine: [0.75, 1], grunt: [0.65, 1], sniff: [0.55, 1], flap: [0.6, 1], lap: [0.6, 1], sneeze: [0.55, 1], jingle: [0.45, 1], paw: [0.7, 1] };
 Object.assign(DOG, { peep: [0.45, 1], yip: [0.55, 1], growlet: [0.6, 1] }); // the little one
@@ -17,14 +17,32 @@ Object.assign(DOG, { woof: [0.6, 1], whimper: [0.65, 1], yawl: [0.65, 1], nose: 
 Object.assign(VOICE, DOG);
 Object.assign(VOICE, { crack: [0.9, 1], creak: [0.6, 1] }); // fence rails
 // his own voice and mouth: they come from sound.self when no place is given
-const SPARKY = new Set(['snort', 'whinny', 'nicker', 'shake', 'sigh', 'yawn', 'sip', 'tear', 'chew']);
+const SPARKY = new Set(['snort', 'whinny', 'trumpet', 'nicker', 'shake', 'sigh', 'yawn', 'sip', 'tear', 'chew']);
+// His own voice is one horse: a single recorded neigh (the fourth whinny in index.json) and his two nickers (the first two), always at one pitch.
+// What varies is the cut: [sound, from, to] parts in seconds of the take, one after another, and how the pitch bends along the neigh.
+const HIS_PITCH = 0.96, HIS_NEIGH = 3, HIS_NICKERS = [0, 1];
+const bend = (...k) => ({ curve: Float32Array.from(k, (v) => v * HIS_PITCH), rate: (HIS_PITCH * k.reduce((s, v, i) => s + (i && i < k.length - 1 ? 2 * v : v), 0)) / (2 * k.length - 2) });
+const NEIGHS = [
+  { parts: [['neigh', 0.5, 2.5]], bend: bend(1, 1) }, // the plain call
+  { parts: [['neigh', 0, 1.9]], bend: bend(1, 1.02, 0.97) }, // the thin squeal first, broken off
+  { parts: [['neigh', 1.2, 3.1]], bend: bend(1.03, 1, 0.99) }, // the late half and its last shout
+  { parts: [['nicker0', 0.2, 0.95], ['neigh', 0.6, 2.4]], bend: bend(0.98, 1.03, 0.96) }, // a greeting that opens into it
+  { parts: [['neigh', 0.8, 2.4], ['nicker1', 0, 0.83]], bend: bend(1.02, 0.98) }, // chuckling after
+  { parts: [['neigh', 0.5, 1.6], ['neigh', 2.6, 3.1]], bend: bend(0.99, 1.04) }, // two short shouts
+  { parts: [['neigh', 0, 2.5]], bend: bend(0.96, 1.01, 1.04, 0.95) }, // climbing, then falling away
+];
+const TRUMPET = { parts: [['neigh', 0, 9]], bend: bend(0.98, 1.04, 1.02, 0.96) }; // all of it, for a mare
+// the wild ones have the other takes, one each by their number
+const WILD_NEIGHS = [0, 1, 2, 4, 5], WILD_NICKERS = [2, 3, 4, 5];
+/** A wild horse's pitch, the same all its life: little ones high, big ones low. */
+const pitchOf = (h) => Math.min(1.35, h.size ** -1.5 * (1 + (((h.i * 0.618) % 1) - 0.5) * 0.1));
 // how loud at d meters: voices and hooves, then the quieter things that carry less
 const CARRY = (d) => (d <= 7 ? 1 : d <= 40 ? (1 + (d - 7) / 11) ** -1.6 : 0.109 * (40 / d) ** 0.35);
 const PAW = (d) => 1 / (1 + Math.max(0, d - 1.5) / 8), PANT = (d) => 1 / (1 + Math.max(0, d - 1.5) / 6), PURR = (d) => 1 / (1 + Math.max(0, d - 1.5) / 3);
 const HEARD = 12; // placed voices, built once
 const DOG_VOICES = 3; // most dog sounds at once; paws, panting and rubbing have their own limits
 const STEP = 0.015; // loudness envelope step, seconds
-const TYPICAL = { crack: 0.5, creak: 0.9, snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.35, woo: 0.9, whine: 1.4, woof: 0.32, whimper: 0.7, yawl: 1.5, nose: 1.5, snore: 0.65, huff: 0.2, yap: 0.17, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, boozy: 0.8, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
+const TYPICAL = { crack: 0.5, creak: 0.9, snort: 0.5, whinny: 2, trumpet: 3.3, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.35, woo: 0.9, whine: 1.4, woof: 0.32, whimper: 0.7, yawl: 1.5, nose: 1.5, snore: 0.65, huff: 0.2, yap: 0.17, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, boozy: 0.8, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
 const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
 
 /** Three seconds of pink noise, its loudness wandering slowly as hair gives under a palm, joined end to end. */
@@ -51,6 +69,7 @@ export class Sound {
     this._loading = null;
     this._loops = {};
     this._last = {};
+    this._neigh = -1; // which of his neighs came last
     this._voices = [];
     this._next = 0;
     this._fatigue = 0;
@@ -488,36 +507,94 @@ export class Sound {
     this.counts.breath++;
   }
 
-  /** The animals' voices and mouth noises, and the whistles and call for them; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. at is a live point (or a function giving one) that the sound follows; else far is in meters and pan -1..1. */
-  play(name, { at, far, pan, rate = 1, level = 1 } = {}) {
+  /** The animals' voices and mouth noises, and the whistles and call for them; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. at is a live point (or a function giving one) that the sound follows; else far is in meters and pan -1..1. A whinny or nicker is Sparky's own unless `who` names a wild horse ({ i, size }). */
+  play(name, { at, far, pan, rate = 1, level = 1, who = null } = {}) {
     if (!VOICE[name] || !(level > 0) || !(rate > 0)) return null;
-    const kind = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
     if (at === undefined && far === undefined && pan === undefined && SPARKY.has(name)) at = this.self;
-    const take = this.index && this._take(kind), speed = rate * between(0.96, 1.03), away = at ? this.place(at).far : Math.max(0, far ?? 0), late = away / 340;
-    if (take && this._live() && (!DOG[name] || this._dogRoom(late + take[1] / speed))) {
+    const parts = this._parts(name, who, rate), away = at ? this.place(at).far : Math.max(0, far ?? 0), late = away / 340;
+    let long = 0;
+    for (const p of parts ?? []) long = Math.max(long, p.at + (p.to - p.from) / p.rate);
+    if (parts && this._live() && (!DOG[name] || this._dogRoom(late + long))) {
       const c = this.ctx, g = c.createGain(), nodes = [g];
       g.gain.value = (VOICE[name][0] * level) / (at ? 1 : 1 + away / 25);
       const link = (node) => { nodes[nodes.length - 1].connect(node); nodes.push(node); };
-      if (at) link(this._voice(at, away > 8 ? this.muffle : this.horseBus, late + take[1] / speed + 0.3).in);
+      if (at) link(this._voice(at, away > 8 ? this.muffle : this.horseBus, late + long + 0.3).in);
       else if (away > 1) { const air = c.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(900, 16000 / (1 + away / 25)); air.Q.value = 0.4; link(air); }
       if (!at) {
         if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(pan ?? 0, -1, 1); link(p); }
         nodes[nodes.length - 1].connect(away > 8 ? this.muffle : this.horseBus); // a far call is outdoors, not in his stall
       }
       const own = at ? [g] : nodes; // a placed voice stays for the next one
-      this._source(take, speed, c.currentTime + late, g).onended = () => { for (const n of own) n.disconnect(); };
+      let left = parts.length;
+      const done = () => { if (!--left) for (const n of own) n.disconnect(); };
+      for (const p of parts) this._part(p, c.currentTime + late + p.at, g, done);
     }
-    const envelope = take && this._envelope(take), length = take ? take[1] : TYPICAL[name], seconds = length / speed + late;
+    const envelopes = parts?.map((p) => this._envelope(p.take)), seconds = (parts ? long : TYPICAL[name] / rate) + late;
     return {
       seconds,
       loud: (t) => {
-        const at = (t - late) * speed;
-        if (!(at >= 0 && at < length)) return 0;
-        if (!envelope) return Math.sin((Math.PI * at) / length) * (0.75 + 0.25 * Math.sin(at * 38)); // a plausible mouthful
-        const k = at / STEP, i = k | 0, a = envelope[Math.min(i, envelope.length - 1)], b = envelope[Math.min(i + 1, envelope.length - 1)];
-        return a + (b - a) * (k - i);
+        const since = t - late;
+        if (!parts) { const u = since * rate; return u >= 0 && u < TYPICAL[name] ? Math.sin((Math.PI * u) / TYPICAL[name]) * (0.75 + 0.25 * Math.sin(u * 38)) : 0; }
+        let most = 0;
+        for (let n = 0; n < parts.length; n++) {
+          const p = parts[n], u = (since - p.at) * p.rate, envelope = envelopes[n];
+          if (!(u >= 0 && u < p.to - p.from)) continue;
+          if (!envelope) { most = Math.max(most, Math.sin((Math.PI * u) / (p.to - p.from)) * (0.75 + 0.25 * Math.sin(u * 38))); continue; } // a plausible mouthful
+          const k = (p.from + u) / STEP, i = k | 0, a = envelope[Math.min(i, envelope.length - 1)], b = envelope[Math.min(i + 1, envelope.length - 1)];
+          most = Math.max(most, (a + (b - a) * (k - i)) * p.level);
+        }
+        return most;
       },
     };
+  }
+
+  /** What one utterance is made of: [{ take, from, to, at, rate, curve, level }], or null while its takes are not here. */
+  _parts(name, who, rate) {
+    const sprite = this.index?.sprite;
+    if (!sprite) return null;
+    const part = (take, from, to, at, speed, curve = null, level = 1) => ({ take, from, to: Math.min(to, take[1]), at, rate: speed, curve, level });
+    if (name === 'nicker' && sprite.nicker) {
+      const take = sprite.nicker[who ? WILD_NICKERS[who.i % WILD_NICKERS.length] : HIS_NICKERS[(Math.random() * 2) | 0]];
+      return [part(take, 0, take[1], 0, who ? rate * pitchOf(who) : HIS_PITCH)];
+    }
+    if (who && name === 'whinny' && sprite.whinny) {
+      const take = sprite.whinny[WILD_NEIGHS[who.i % WILD_NEIGHS.length]];
+      return [part(take, 0, take[1] * between(0.82, 1), 0, rate * pitchOf(who))];
+    }
+    if ((name === 'whinny' || name === 'trumpet') && sprite.whinny) {
+      let song = TRUMPET;
+      if (name === 'whinny') { this._neigh = this._neigh < 0 ? (Math.random() * NEIGHS.length) | 0 : (this._neigh + 1 + ((Math.random() * (NEIGHS.length - 1)) | 0)) % NEIGHS.length; song = NEIGHS[this._neigh]; }
+      let at = 0;
+      return song.parts.map(([kind, from, to]) => {
+        const chuckle = kind !== 'neigh', take = chuckle ? sprite.nicker[HIS_NICKERS[+kind.slice(-1)]] : sprite.whinny[HIS_NEIGH];
+        const p = chuckle ? part(take, from, to, at, HIS_PITCH, null, 0.7) : part(take, from, to, at, song.bend.rate, song.bend.curve);
+        at += (p.to - p.from) / p.rate - 0.07; // the fades overlap, so it is one breath
+        if (chuckle) p.gain = 1.4; // a nicker is recorded much softer than a neigh
+        return p;
+      });
+    }
+    const take = this._take(name === 'snort' && Math.random() < 0.3 ? 'blow' : name);
+    return take && [part(take, 0, take[1], 0, rate * between(0.96, 1.03))];
+  }
+
+  /** Starts one part; a cut one is eased in and out so it does not click. */
+  _part(p, when, to, done) {
+    const [buffer, start] = this._where(p.take), s = this.ctx.createBufferSource(), long = (p.to - p.from) / p.rate;
+    let g = null;
+    s.buffer = buffer;
+    if (p.curve) s.playbackRate.setValueCurveAtTime(p.curve, when, long);
+    else s.playbackRate.value = p.rate;
+    if (p.from > 0 || p.to < p.take[1] || p.gain) {
+      const level = p.gain ?? 1;
+      g = this.ctx.createGain();
+      g.gain.setValueAtTime(p.from > 0 ? 0 : level, when);
+      g.gain.linearRampToValueAtTime(level, when + 0.05);
+      g.gain.setValueAtTime(level, when + Math.max(0.05, long - 0.14));
+      g.gain.linearRampToValueAtTime(p.to < p.take[1] ? 0 : level, when + long);
+      s.connect(g); g.connect(to);
+    } else s.connect(to);
+    s.onended = () => { s.disconnect(); g?.disconnect(); done(); };
+    s.start(when, start + p.from, p.to - p.from);
   }
 
   /** Claims one of the dog's voices for that many seconds, if one is free. */

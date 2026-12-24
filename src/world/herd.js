@@ -378,7 +378,7 @@ export class Herd {
         i, mare: mare === undefined ? null : mare, x: 0, y: -500, z: 0, yaw: 0, pitch: 0, speed: 0, want: 0, course: 0,
         pose: 'stand', was: 'stand', blend: 1, phase: Math.random(), idle: Math.random(), wait: 0, step: 0, turned: 0, turningTo: false, doing: rand(0, 8), grazing: true, swish: 0, swishing: 0, lag: 0,
         slot: { x: 0, z: 0 }, avoid: 0, look: rand(0, 0.3), pace: rand(0.95, 1.05),
-        foal: null, way: 0, side: i & 1 ? 1 : -1, stuck: 0, back: 0, prev: {},
+        foal: null, way: 0, side: i & 1 ? 1 : -1, stuck: 0, back: 0, calling: 0, prev: {},
       };
     });
     for (const h of this.horses) if (h.mare !== null) this.horses[h.mare].foal = h;
@@ -395,7 +395,7 @@ export class Herd {
     mesh.receiveShadow = true;
     scene.add(mesh);
     this.state = 'graze'; this.timer = rand(30, 80); this.heading = 0; this.speed = 0; this.gone = 0; this.goal = 0; this.delay = 0;
-    this.placed = false; this.warm = 4; this.clock = 0; this.hoofAt = 0; this.callAt = rand(20, 60); this.reply = 0; this.tried = 0; this.first = true;
+    this.placed = false; this.warm = 4; this.clock = 0; this.hoofAt = 0; this.since = 0; this.lull = Math.random(); this.due = []; this.coo = rand(2, 8); this.tried = 0; this.first = true;
     this.center = { x: 0, z: 0 };
     this.hits = [];
     this.out = { x: 0, z: 0, far: 0, state: 'graze', speed: 0, yaw: 0 };
@@ -594,15 +594,49 @@ export class Herd {
   /** Sparky has called: heads come up and they watch him, and one may call back. */
   answer() {
     this.out.far = Math.hypot(this.center.x - this.sparky.x, this.center.z - this.sparky.z);
-    if (!this.placed || this.state === 'flee' || this.out.far > 600) return;
+    if (!this.placed || this.state === 'flee' || this.out.far > 600 || this.since < 0) return; // below 0 a mare is about to answer his great call
     this.enter('watch');
     this.timer = 6;
-    this.reply = Math.random() < 0.7 ? rand(0.9, 2.2) : 0;
+    // one of them answers, sometimes two
+    const first = this.someone();
+    this.due.length = 0;
+    this.since = 0; // the answers are the band's call, so no other comes on top of them
+    this.soon(rand(0.8, 2.5), 'whinny', first);
+    if (Math.random() < 0.4) this.soon(rand(0.8, 2.5), Math.random() < 0.6 ? 'whinny' : 'nicker', this.someone(first));
   }
 
-  call() {
-    const s = this.sparky, dx = this.center.x - s.x, dz = this.center.z - s.z;
-    this.onCall?.(Math.hypot(dx, dz), -Math.sin(Math.atan2(dx, dz) - s.yaw), this.center); // positive is to his right
+  someone(not) {
+    const H = this.horses, i = (Math.random() * H.length) | 0;
+    return H[i] === not ? H[(i + 1) % H.length] : H[i];
+  }
+
+  soon(t, kind, h, level = 1) { this.due.push({ t, kind, h, level }); }
+
+  /** One of them speaks from where it stands; all but the soft ones lift its head and count as the band calling. */
+  call(h = this.someone(), kind = 'whinny', level = 1) {
+    if (level === 1) { h.calling = kind === 'whinny' ? 2.4 : 1.4; this.since = 0; this.lull = Math.random(); }
+    this.onCall?.(h, kind, level);
+  }
+
+  /** The mare nearest him: one with a foal at her side, else the nearest grown one. */
+  mare() {
+    const s = this.sparky;
+    let best = null, low = Infinity;
+    for (const h of this.horses) {
+      if (h.mare !== null) continue;
+      const d = Math.hypot(h.x - s.x, h.z - s.z) + (h.foal ? 0 : 1e4);
+      if (d < low) { low = d; best = h; }
+    }
+    return best;
+  }
+
+  /** His great call: they look up, and a mare answers `after` seconds. */
+  court(after) {
+    if (this.state !== 'flee') { this.enter('watch'); this.timer = after + 3; }
+    this.due.length = 0;
+    this.since = -after; // nobody talks over him, not even a mare to her foal
+    this.coo = Math.max(this.coo, after + 2);
+    this.soon(after, 'whinny', this.mare());
   }
 
   mind(dt, stride) {
@@ -632,8 +666,27 @@ export class Herd {
     } else if (state === 'flee' && this.gone > this.goal) { this.shy = false; this.enter('roam', rand(25, 45), 3.6); }
     else if (state === 'roam' && this.gone > this.goal) { this.shy = false; this.enter('graze'); }
 
-    if (this.reply > 0 && (this.reply -= dt) <= 0) this.call();
-    if ((this.callAt -= dt) <= 0) { this.callAt = rand(30, 90); if (near < 350) this.call(); }
+    for (let i = this.due.length - 1; i >= 0; i--) {
+      const d = this.due[i];
+      if ((d.t -= dt) <= 0) { this.due.splice(i, 1); this.call(d.h, d.kind, d.level); }
+    }
+    // within 120 m one speaks every 25 to 70 s: sooner the closer he is, and sooner when they are watching him or making off
+    const far = Math.hypot(c.x - p.x, c.z - p.z), uneasy = this.state === 'watch' || this.state === 'flee' || (this.state === 'roam' && Math.cos(this.heading - away) > 0.3);
+    this.since += dt;
+    if (far < 350 && this.since >= (far < 120 ? hold(25 + far / 4 + this.lull * 22 - (uneasy ? 9 : 0), 25, 70) : 30 + this.lull * 60)) this.call(this.someone(), far < 60 && Math.random() < 0.4 ? 'nicker' : 'whinny');
+    // a mare and her foal murmur to each other close by him
+    if ((this.coo -= dt) <= 0) {
+      this.coo = 1;
+      for (const f of this.horses) {
+        if (f.mare === null || Math.hypot(f.x - p.x, f.z - p.z) > 35) continue;
+        const m = this.horses[f.mare], young = Math.random() < 0.5;
+        if (Math.hypot(m.x - p.x, m.z - p.z) > 35) continue;
+        this.coo = rand(8, 20);
+        this.call(young ? f : m, 'nicker', 0.6);
+        this.soon(rand(0.9, 1.8), 'nicker', young ? m : f, 0.6);
+        break;
+      }
+    }
   }
 
   /** Looks a little way ahead for trees or water and picks the clearer side. */
@@ -890,7 +943,7 @@ export class Herd {
       if (v > k * (was === 'trot' || was === 'canter' ? 1.9 : 2.2)) return 'trot';
       return h.grazing && this.state === 'graze' ? 'forage' : 'walk';
     }
-    if (this.state === 'watch' && h.lag <= 0) return 'alert';
+    if (h.calling > 0 || (this.state === 'watch' && h.lag <= 0)) return 'alert';
     return h.grazing ? 'graze' : 'stand';
   }
 
@@ -945,6 +998,7 @@ export class Herd {
     for (let i = 0; i < H.length; i++) {
       const h = H[i];
       this.go(h, dt);
+      h.calling -= dt;
       this.pose(h, this.choose(h), dt);
       h.pitch += (this.slope(h) - h.pitch) * Math.min(1, 8 * dt);
     }

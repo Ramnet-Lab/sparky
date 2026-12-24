@@ -108,9 +108,9 @@ sound.load();
 sound.self = stride.place;
 onShift((dx, dz) => sound.shift(dx, dz));
 const herd = new Herd({ scene, horse, gaits, index, ground, trees, quality: tier });
-herd.onCall = (far, pan, at) => sound.play('whinny', { far, pan, at, rate: 0.9 + Math.random() * 0.22 });
+herd.onCall = (horse, kind, level) => sound.play(kind, { at: horse, who: horse, level });
 herd.onHooves = (far, speed, at) => sound.herd?.(far, speed, at);
-const habits = new Habits({ stride, face: horse.face, sound, sip: (x, z) => pools.drop(x, z, 0.35) });
+const habits = new Habits({ stride, face: horse.face, sound, grass, sip: (x, z) => pools.drop(x, z, 0.35) });
 const will = new Will({ stride, habits, herd, clear: (x, z, h, far) => path.clear(x, z, h, far) });
 const brush = new Brush({ scene, camera, horse, index, button: $('brush'), quality: tier });
 const dog = new Cuervo({ dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
@@ -250,7 +250,7 @@ function toBarn() {
 const idle = { t: 0, next: 7, until: 0, look: 0, lookFor: 0 };
 function mind(dt) { // standing while she watches: he helps himself to grass, or to the water in front of him
   if (will.on || brushingHim()) return;
-  if (stride.speed > 0.2 || reins() || stride.leap.on) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
+  if (stride.speed > 0.2 && !habits.stepping || reins() || stride.leap.on) { Object.assign(idle, { t: 0, next: 7, until: 0 }); stride.graze = 0; habits.set('none'); habits.wet = false; if (idle.lookFor <= 0) stride.glance = 0; }
   else {
     idle.t += dt;
     const x = stride.place.x, z = stride.place.z, sin = Math.sin(stride.yaw), cos = Math.cos(stride.yaw);
@@ -261,16 +261,35 @@ function mind(dt) { // standing while she watches: he helps himself to grass, or
       if (dirt && !pool) stride.graze = 0.35;
     }
     if (idle.until) {
-      if (idle.pool) habits.sup(dt, idle.pool.y, wetAt); else if (habits.act === 'graze') stride.graze = habits.phase === 'chew' && habits.chews % 2 ? 0.7 : 1;
+      if (idle.pool) habits.sup(dt, idle.pool.y, wetAt); else if (habits.act === 'graze') habits.browse(dt);
       if (idle.t > idle.until) { stride.graze = 0; habits.set('none'); habits.wet = false; idle.until = 0; idle.next = idle.t + 8 + Math.random() * 10; idle.look = (Math.random() - 0.5) * 1.2; idle.lookFor = 3; }
     }
   }
-  if (idle.lookFor > 0) { idle.lookFor -= dt; stride.glance = idle.look; } else if (stride.speed < 0.2) stride.glance = 0;
+  if (idle.lookFor > 0) { idle.lookFor -= dt; stride.glance = idle.look; } else if (stride.speed < 0.2 && habits.act !== 'graze') stride.glance = 0;
 }
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// he catches sight of the mares: head high and the great call. Whoever has the reins keeps them, so his legs carry on
+const court = { up: 0, wait: 0, near: 0, ate: 0 };
+function courting(dt) {
+  if (!opening.go) { court.up = court.near = 0; return; }
+  court.up += dt; court.wait -= dt;
+  const x = herd.center.x - stride.place.x, z = herd.center.z - stride.place.z, far = Math.hypot(x, z);
+  court.near = herd.placed && far < 90 ? court.near + dt : 0;
+  court.ate = stride.speed > 0.3 ? 0 : habits.act === 'graze' ? 30 : court.ate - dt; // looking up between mouthfuls is still grazing
+  if (!herd.placed || far > 70 || court.up < 20 || court.wait > 0 || habits.voice || brushingHim() || stride.leap.on) return;
+  if (court.ate > 0 && court.near > 120) return; // old company by now
+  const off = near(Math.atan2(x, z) - stride.yaw);
+  if (Math.abs(off) > 1.7 && Math.abs(near(off - stride.glance)) > 0.9) return; // behind him, unseen
+  idle.t = idle.until = idle.lookFor = 0; idle.next = 9; stride.graze = 0; habits.set('none'); habits.wet = false;
+  if (will.on && (will.doing === 'graze' || will.doing === 'drink')) { will.begin('rest', 8); will.part = 1; }
+  if (stride.bow.a > 0.25) return; // out of the grass first: it is called with his head high
+  court.wait = 180;
+  herd.court(habits.say('trumpet', undefined, clamp(off, -0.9, 0.9)) + 0.3 + Math.random() * 0.6);
+}
 function call(kind = 'nicker') { // he lifts his head and looks round at you
   const toHer = walker.on ? Math.atan2(walker.place.x - stride.place.x, walker.place.z - stride.place.z) : eye.yaw;
   Object.assign(idle, { t: 0, next: 9, until: 0, look: clamp(near(toHer - stride.yaw) * 0.8, -1, 1), lookFor: 2.6 });
+  if (will.on && will.doing === 'graze') { will.stop(); quiet = 0; } // even off on his own he lifts his head from the grass to a call
   if (!will.on) { stride.graze = 0; habits.set('none'); }
   habits.say(kind);
   if (kind === 'whinny') herd.answer();
@@ -387,7 +406,7 @@ function framing(dt) {
   if (eye.view === 'back' || eye.view === 'free' && !will.on || paused) return null;
   if (stride.leap.kind === 'rear' && (rearSide || eye.idle > 0.8)) { rearSide ||= Math.sin(eye.yaw - stride.yaw) < 0 ? -1 : 1; return { yaw: rearSide * Math.min(Math.abs(near(eye.yaw - stride.yaw)), 1.85), now: true, pitch: 0.06, far: 5.2, up: 1.4, ahead: 0.35, fov: 44, follow: 0 }; } // round to where he can be seen
   rearSide = 0;
-  const busy = habits.act !== 'none' && stride.speed < 0.2;
+  const busy = habits.act !== 'none' && stride.speed < 0.4;
   if (busy) shotSide ??= Math.sin(Math.atan2(share.sun.value.x, share.sun.value.z) - stride.yaw) < 0 ? -1 : 1; // the side the sun is on
   else shotSide = null;
   if (busy) return { yaw: shotSide * 0.95, pitch: 0.06, far: 2.5, up: lerp(1.42, 0.42, stride.bow.a), ahead: lerp(0.95, 1.12, stride.bow.a), fov: 36, follow: 0 };
@@ -611,6 +630,8 @@ function step(dt) {
   else { [speed, course] = path.guide(stride, speed, course); speed = stride.leap.pace(speed); }
   leaping(dt);
   mind(dt);
+  courting(dt);
+  if (!will.on && habits.pace && !called()) { speed = habits.pace; course = null; } // a step on to fresh grass
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
   barn.fence.update(dt, stride);
@@ -679,7 +700,7 @@ function frame(dt) {
   used += ((inside ? 2.9 : 1 + 0.75 * trees.shade(p.x, p.y, p.z, share.sun.value)) - used) * (1 - Math.exp(-dt * 1.8)); // eyes get used to the dark of the barn, and to the shade of trees
   renderer.toneMappingExposure = sky.exposure * 1.22 * used;
   terrain.update(p.x, p.z);
-  grass.update(p.x, p.z, camera, dt);
+  grass.update(p.x, p.z, camera, dt, stride.place);
   trees.update(p.x, p.z, camera);
   pools.update(p.x, p.z);
   const wx = p.x + origin.x, wz = p.z + origin.z, near1 = pools.close;
@@ -709,7 +730,7 @@ function resize() {
   return fresh;
 }
 
-window.sparky = { play, down, birds, THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { play, down, birds, THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, grass, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
 let last = performance.now(), shown = 0, due = 0;
 // one full round behind the loading page, so nothing is built while she watches

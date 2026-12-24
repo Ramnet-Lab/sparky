@@ -124,6 +124,73 @@ class Presses {
   shift(dx, dz) { this.i += Math.round(dx / PT); this.j += Math.round(dz / PT); }
 }
 
+// ---------------------------------------------------------------- grazed grass
+const CN = 256, CT = 0.04, REGROW = 8, SPROUT = 3; // cells, meters; every 8 s it gains 3 parts in 255, so a bite is whole again in about ten minutes
+const BITE = 0.34; // meters a whole blade is taken to be, so a cell at 0.12 leaves 3 to 5 cm
+
+/** How tall the grass is left in a square of ground round him, 255 whole. It wraps, so cells that come in from outside start whole. */
+class Crops {
+  constructor() {
+    this.data = new Uint8Array(CN * CN).fill(255);
+    this.texture = new THREE.DataTexture(this.data, CN, CN, THREE.RedFormat, THREE.UnsignedByteType);
+    this.texture.minFilter = this.texture.magFilter = THREE.NearestFilter;
+    this.texture.generateMipmaps = false;
+    this.texture.needsUpdate = true;
+    this.i = 0; this.j = 0; this.dirty = false; this.cut = 0; this.since = 0; // cut: how many cells are short
+    this.middle = uniform(new THREE.Vector2()); // of what the picture covers, scene meters
+  }
+
+  whole(o) { if (this.data[o] < 255) { this.data[o] = 255; this.cut--; this.dirty = true; } }
+
+  move(x, z) {
+    const wi = Math.floor(x / CT) - CN / 2, wj = Math.floor(z / CT) - CN / 2;
+    if (!this.cut) { this.i = wi; this.j = wj; } // nothing bitten, nothing to clear
+    else if (Math.abs(wi - this.i) >= CN || Math.abs(wj - this.j) >= CN) { this.data.fill(255); this.cut = 0; this.i = wi; this.j = wj; this.dirty = true; }
+    while (this.i !== wi) { const c = wrap(wi > this.i ? this.i + CN : this.i - 1, CN); for (let j = 0; j < CN; j++) this.whole(j * CN + c); this.i += Math.sign(wi - this.i); }
+    while (this.j !== wj) { const c = wrap(wj > this.j ? this.j + CN : this.j - 1, CN); for (let i = 0; i < CN; i++) this.whole(c * CN + i); this.j += Math.sign(wj - this.j); }
+    this.middle.value.set((this.i + CN / 2) * CT, (this.j + CN / 2) * CT);
+  }
+
+  /** Calls `each` with the data index of every covered cell within `radius`. */
+  round(x, z, radius, each) {
+    const r = Math.ceil(radius / CT), ci = Math.round(x / CT), cj = Math.round(z / CT);
+    for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < this.i || j < this.j || i >= this.i + CN || j >= this.j + CN || Math.hypot(i * CT - x, j * CT - z) > radius) continue;
+      each(wrap(j, CN) * CN + wrap(i, CN));
+    }
+  }
+
+  bite(x, z, radius, to) {
+    const v = Math.round(to * 255);
+    this.round(x, z, radius, (o) => { if (this.data[o] <= v) return; if (this.data[o] === 255) this.cut++; this.data[o] = v; this.dirty = true; });
+  }
+
+  /** Mean height left there, 0 to 1. */
+  left(x, z, radius) {
+    let sum = 0, n = 0;
+    this.round(x, z, radius, (o) => { sum += this.data[o]; n++; });
+    return n ? sum / n / 255 : 1;
+  }
+
+  update(dt) {
+    if (this.cut && (this.since += dt) >= REGROW) {
+      this.since = 0;
+      const d = this.data;
+      for (let o = 0; o < d.length; o++) if (d[o] < 255) { d[o] = Math.min(255, d[o] + SPROUT); if (d[o] === 255) this.cut--; }
+      this.dirty = true;
+    }
+    if (this.dirty) { this.texture.needsUpdate = true; this.dirty = false; }
+  }
+
+  shift(dx, dz) { this.i += Math.round(dx / CT); this.j += Math.round(dz / CT); } // a whole number of times round, so the cells stay where they are
+}
+
+/** How tall the grass at a root is left, 0.12 to 1. */
+const cropped = (crops, root) => {
+  const inside = max(abs(root.x.sub(crops.middle.x)), abs(root.y.sub(crops.middle.y))).lessThan((CN / 2 - 1) * CT); // beyond, the picture repeats
+  return select(inside, textureLoad(crops.texture, ivec2(mod(floor(root.div(CT).add(0.5)), CN))).r, float(1));
+};
+
 // ---------------------------------------------------------------- lighting
 export const vColor = varyingProperty('vec3', 'gColor');
 export const vNormal = varyingProperty('vec3', 'gNormal');
@@ -215,7 +282,7 @@ const pushes = (root, y, presses) => {
 };
 
 /** One ring's blade material. */
-function bladeMaterial(ring, k, win, presses, focus) {
+function bladeMaterial(ring, k, win, presses, crops, lips, focus) {
   return material(Fn(() => {
     const a = attribute('a', 'vec4'), b = attribute('b', 'vec4'), P = positionGeometry;
     const { tile, root, h: th } = rootOf(a.xy, ring.T);
@@ -255,18 +322,30 @@ function bladeMaterial(ring, k, win, presses, focus) {
     const air = share.wind.mul(gust.mul(gust).mul(0.75).add(gust.mul(0.1)).add(flutter)).add(side2.mul(flutter.mul(0.8))).mul(float(1.1).sub(b.x.sub(0.9).mul(0.4)));
     const near = k < 2 ? pushes(root, y, presses) : { push: vec2(0), flat: float(0) };
     const bend = lean.add(air).add(near.push).toVar();
+    if (k === 0) { // just before he bites, his lips draw the blades together
+      const to = lips.xy.sub(root).toVar(), l = length(to).add(1e-4).toVar();
+      bend.assign(mix(bend, to.div(l).mul(smoothstep(0.01, 0.1, l).mul(1.1)), smoothstep(0.17, 0.08, l).mul(lips.z)));
+    }
     const curve = clamp(length(bend), 0.06, 2.3).toVar();
     const dir = bend.div(length(bend).add(1e-5)).toVar();
     const base = near.flat.mul(1.15).toVar(); // trodden blades fold at the root
 
     let t = P.y.toVar(), wide = abs(P.x).toVar();
+    const kept = float(1).toVar(), short = float(0).toVar(); // the share of its length a grazed blade keeps, and whether it is one
+    if (k < 2) {
+      const left = cropped(crops, root).toVar();
+      kept.assign(clamp(left.mul(r3.mul(0.5).add(0.75)).mul(BITE).div(tall.add(1e-4)).add(smoothstep(0.65, 1, left)), 0, 1));
+      short.assign(float(1).sub(kept));
+    }
     if (k === 0) { // seed heads remap the same vertices into a stalk with a spindle on top
       const lv = P.y;
       const st = select(lv.greaterThan(0.99), float(1), select(lv.greaterThan(0.6), float(0.86), select(lv.greaterThan(0.2), float(0.72), float(0))));
       const sw = select(lv.greaterThan(0.99), float(0), select(lv.greaterThan(0.6), float(1.3), float(0.2)));
-      t = select(seed, st, t).toVar();
-      wide = select(seed, sw, wide).toVar();
+      const headed = seed.and(kept.greaterThan(0.9)); // a bitten stalk has lost its head
+      t = select(headed, st, t).toVar();
+      wide = select(headed, sw, wide).toVar();
     }
+    t.assign(t.min(kept)); // cut square across: what was above lies flat along the cut, as wide as ever
     const end = base.add(curve.mul(t)).toVar();
     const up = sin(end).sub(sin(base)).div(curve), out = cos(base).sub(cos(end)).div(curve);
     const center = vec3(root.x.add(dir.x.mul(out).mul(tall)), y.add(up.mul(tall)).sub(0.015), root.y.add(dir.y.mul(out).mul(tall))).toVar();
@@ -304,7 +383,9 @@ function bladeMaterial(ring, k, win, presses, focus) {
     let col = mix(green, straw, select(under, dry.mul(0.55), dry)).mul(tussock.mul(0.22).add(1)).toVar();
     col = mix(col, vec3(0.05, 0.11, 0.018), g.z.mul(0.55)).toVar();
     col = mix(col, land.mul(1.3), smoothstep(0.55, 1, t).mul(0.35)).toVar();
-    col = col.mul(mix(0.66, 1.05, smoothstep(0, 0.55, t))).toVar();
+    const up1 = t.add(P.y.mul(short).mul(0.6)).toVar(); // a stub is lit and colored up to its cut end, not as the foot of a long blade
+    col = mix(col, vec3(0.30, 0.34, 0.10), short.mul(smoothstep(0, 0.6, P.y)).mul(0.55)).toVar(); // fresh cut ends are pale
+    col = col.mul(mix(0.66, 1.05, smoothstep(0, 0.55, up1))).toVar();
     col = select(seed.and(t.greaterThan(0.7)), mix(vec3(0.33, 0.20, 0.09), vec3(0.55, 0.42, 0.22), r1), col).toVar();
     col = col.mul(near.flat.mul(0.35).add(1)).toVar(); // laid stems catch the light, so the trail reads
     // gusts show as pale waves, and still show out where blades have merged into the land
@@ -312,7 +393,7 @@ function bladeMaterial(ring, k, win, presses, focus) {
     const sink = k === 2 ? smoothstep(ring.out[0], ring.out[1], d) : float(0);
     vColor.assign(mix(mix(col, land, flatten.mul(0.85)).mul(wave), land, sink));
 
-    const open = mix(float(0.3), float(1), smoothstep(0, 0.8, t.mul(tall.div(0.36).min(1.1))));
+    const open = mix(float(0.3), float(1), smoothstep(0, 0.8, t.mul(tall.div(0.36).min(1.1)).add(short.mul(P.y).mul(0.6))));
     const calm = float(1).sub(flatten);
     vShade.assign(vec3(mix(open, 0.9, flatten), smoothstep(0.05, 0.7, t).mul(calm.mul(0.75).add(0.25)), smoothstep(0.35, 1, t).mul(calm).mul(0.05)));
     return pos.sub(tile);
@@ -320,7 +401,7 @@ function bladeMaterial(ring, k, win, presses, focus) {
 }
 
 /** Wildflowers: a stem and a head of small petals, in drifts. */
-function flowerMaterial(T, reach, win, presses, focus) {
+function flowerMaterial(T, reach, win, presses, crops, focus) {
   return material(Fn(() => {
     const a = attribute('a', 'vec4'), P = positionGeometry, q = attribute('quad', 'float');
     const { tile, root, h: th } = rootOf(a.xy, T);
@@ -339,6 +420,7 @@ function flowerMaterial(T, reach, win, presses, focus) {
     const dir = bend.div(length(bend).add(1e-5));
     const axis = vec3(dir.x.mul(sin(ang)), cos(ang), dir.y.mul(sin(ang))).toVar();
     const base = vec3(root.x, g.x, root.y).toVar();
+    const left = cropped(crops, root).toVar(), headed = left.greaterThan(0.9); // grazed, the head is gone and only a stub of stem stands
 
     const stem = q.lessThan(0).toVar();
     const spin = q.mul(2.39996).add(r1.mul(6.28)).toVar();
@@ -350,8 +432,8 @@ function flowerMaterial(T, reach, win, presses, focus) {
     const size = r2.mul(0.006).add(0.018);
     const middle = q.greaterThan(3.5);
     const petal = axis.mul(tall.add(select(middle, float(0.004), P.y.mul(0.003)))).add(out.mul(select(middle, P.y.mul(size.mul(0.35)), P.y.add(0.5).mul(size)))).add(tan.mul(P.x.mul(size.mul(select(middle, 0.6, 0.55)))));
-    const thread = axis.mul(tall.mul(P.y.add(0.5))).add(vec3(cos(r1.mul(9)), 0, sin(r1.mul(9))).mul(P.x.mul(0.004)));
-    const local = select(stem, thread, select(blue, floret, petal)).mul(on);
+    const thread = axis.mul(select(headed, tall, tall.min(left.mul(BITE))).mul(P.y.add(0.5))).add(vec3(cos(r1.mul(9)), 0, sin(r1.mul(9))).mul(P.x.mul(0.004)));
+    const local = select(stem, thread, select(blue, floret, petal).mul(select(headed, 1, 0))).mul(on);
     const pos = base.add(local).toVar();
 
     const yellow = select(middle, vec3(0.30, 0.13, 0.01), vec3(0.85, 0.56, 0.015));
@@ -491,6 +573,8 @@ export class Grass {
     this.near = new Window(256, 0.5, ground, 4);
     this.far = new Window(256, 2, ground, 4);
     this.presses = new Presses();
+    this.crops = new Crops();
+    this.lips = uniform(new THREE.Vector3()); // where his lips gather the blades (scene x, z) and how hard
     this.last = new THREE.Vector2(NaN, NaN);
     this.tiled = new THREE.Vector2(NaN, NaN);
 
@@ -508,16 +592,17 @@ export class Grass {
       // fewer blades are drawn wider, so cover stays the same
       r.width *= Math.min(1.8, Math.max(0.85, Math.sqrt([250, 20, 1.4][k] / perM2)));
       const win = k < 2 ? this.near : this.far;
-      return new Tiles(r, outline(r.levels, r.tuft), roots(count, r.T, r.spacing), count, bladeMaterial(r, k, win, this.presses, this.focus), this.group, r.T * 0.75 + [2, 4, 12][k]);
+      return new Tiles(r, outline(r.levels, r.tuft), roots(count, r.T, r.spacing), count, bladeMaterial(r, k, win, this.presses, this.crops, this.lips, this.focus), this.group, r.T * 0.75 + [2, 4, 12][k]);
     });
     const reach = Math.min(42, R1 - 8), fr = { T: 16, out: [reach, reach + 1], thin: [reach, reach + 1] };
     const fc = q.flowers * 224;
-    this.flowers = new Tiles(fr, flowerShape(), [roots(fc, 16, 0.6)[0]], fc, flowerMaterial(16, reach, this.near, this.presses, this.focus), this.group, 13);
+    this.flowers = new Tiles(fr, flowerShape(), [roots(fc, 16, 0.6)[0]], fc, flowerMaterial(16, reach, this.near, this.presses, this.crops, this.focus), this.group, 13);
 
     this.dead = false;
     onShift((dx, dz) => {
       if (this.dead) return;
-      this.near.shift(dx, dz); this.far.shift(dx, dz); this.presses.shift(dx, dz);
+      this.near.shift(dx, dz); this.far.shift(dx, dz); this.presses.shift(dx, dz); this.crops.shift(dx, dz);
+      this.lips.value.z = 0;
       this.last.x += dx; this.last.y += dz;
       this.tiled.set(NaN, NaN);
       for (const t of [...this.rings, this.flowers]) t.reset();
@@ -527,8 +612,17 @@ export class Grass {
   /** Presses the grass down along a way gone: Cuervo's track. */
   press(x, z, radius, depth, mx, mz) { this.presses.stamp(x, z, radius, depth, mx, mz, share.time.value); }
 
-  /** x, z: the horse in scene meters. */
-  update(x, z, camera, dt) {
+  /** Crops the blades rooted within `radius` to `to` of their height. */
+  bite(x, z, radius, to) { this.crops.bite(x, z, radius, to); }
+
+  /** Draws the blades round a spot together toward it, `amount` 0 to 1. */
+  lean(x, z, amount) { this.lips.value.set(x, z, amount); }
+
+  /** How much of its height the grass round a spot still has. */
+  left(x, z, radius) { return this.crops.left(x, z, radius); }
+
+  /** x, z: whoever is looking, in scene meters. him: where the horse stands. */
+  update(x, z, camera, dt, him) {
     this.focus.value.set(x, z);
     this.near.update(x, z, 2);
     this.far.update(x, z, 1);
@@ -546,6 +640,8 @@ export class Grass {
       this.last.set(x, z);
     }
     p.flush();
+    if (him) this.crops.move(him.x, him.z);
+    this.crops.update(dt);
 
     if (!(Math.hypot(x - this.tiled.x, z - this.tiled.y) < 1)) {
       this.tiled.set(x, z);
@@ -559,6 +655,6 @@ export class Grass {
     this.scene.remove(this.group);
     for (const t of this.rings) t.dispose();
     this.flowers.dispose();
-    this.near.texture.dispose(); this.far.texture.dispose(); this.presses.texture.dispose();
+    this.near.texture.dispose(); this.far.texture.dispose(); this.presses.texture.dispose(); this.crops.texture.dispose();
   }
 }

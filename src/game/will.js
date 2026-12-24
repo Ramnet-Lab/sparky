@@ -96,16 +96,11 @@ export class Will {
   }
 
   graze(dt, x, z, s, h) {
-    // a few bites, a slow step, a look round with a full mouth
-    const k = this.t % 13;
-    if (this.t > this.long) { this.hunger = 0.1; this.course = s.yaw; this.begin('roam', rand(8, 16)); this.speed = 1.45; h.set('none'); return; }
+    // head down the whole spell: a few bites, a chew, over to fresh grass, now and then a slow step
+    if (this.t > this.long) { this.hunger = 0.1; this.course = s.yaw; h.set('none'); this.begin('roam', rand(8, 16)); this.speed = 1.45; return; }
     h.set('graze');
-    if (h.phase === 'chew' && this.up === undefined) this.up = Math.random() < 0.55;
-    if (h.phase === 'bite') this.up = undefined;
-    s.graze = h.phase === 'chew' && this.up ? 0.12 : 1;
-    s.glance = this.up ? 0.35 * Math.sin(this.t * 0.5) : 0;
-    this.go(0, null);
-    if (k > 11.6 && h.phase === 'chew' && !this.up) { s.graze = 0.9; }
+    h.browse(dt);
+    this.go(h.pace, h.pace ? s.yaw : null);
   }
 
   rest(dt, x, z, s, h) {
