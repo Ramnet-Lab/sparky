@@ -5,6 +5,7 @@
 - **Boxer mesh:** [Blue eyed boxer dog](https://sketchfab.com/3d-models/8a495827f4c245889ce9be6526e429cd) by PusztaiAndras, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed here: head, ears, tail and proportions reshaped, and the skeleton, mouth, eyes, collar and coat made new.
 - **Hand:** the generic hand of [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles), MIT. Changed here: smoothed, and given a forearm, nails and skin.
 - **Rendering:** [three.js](https://github.com/mrdoob/three.js), MIT.
+- **Physics:** [Rapier](https://github.com/dimforge/rapier) by Dimforge, Apache 2.0.
 - **Lettering:** [Hepta Slab](https://github.com/mjlagattuta/Hepta-Slab), SIL Open Font License 1.1.
 
 Ground, wood and leaf textures, all [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):

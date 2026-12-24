@@ -47,11 +47,14 @@ export const POSES = {
   bow: pose({ drop: 0.115, back: -0.085, pitch: 0.47, flex: -0.10, neck: -0.62, head: -0.10, fore: [0.045, 0.285], hind: [0.02, -0.045], time: 0.26 }),
   belly: pose({ drop: 0.300, back: -0.02, roll: 2.72, flex: 0.06, bend: 0.13, squat: 0, splay: 0.75, air: 1, front: 1, rear: 1, time: 0.85 }),
   paw: pose({ drop: 0.012, back: -0.075, pitch: -0.26, flex: 0.04, neck: 0.05, hind: [0.012, 0.03], time: 0.2 }),
+  tug: pose({ drop: 0.055, back: -0.055, pitch: 0.10, neck: -0.05, fore: [0.022, 0.075], hind: [0.030, 0.045], time: 0.3 }), // braced: his weight behind his forefeet
   drink: pose({ drop: 0.03, back: -0.02, pitch: 0.10, fore: [0.02, 0.05], time: 0.45 }),
   tuck: pose({ drop: 0.035, back: 0, pitch: -0.05, flex: 0.13, neck: -0.12, time: 0.25 }),
   stretch: pose({ drop: 0.125, back: -0.12, pitch: 0.42, flex: -0.14, neck: -0.45, head: -0.3, fore: [0.02, 0.29], hind: [0.0, -0.05], time: 0.7 }),
 };
 
+const AFOOT = new Set(['stand', 'tuck', 'drink', 'paw', 'tug']), GRIP = 16, REACH = 0.40, TAUT = 0.045; // TAUT: a leg this much too short for its paw is stretched out; both in leg lengths.
+// GRIP: m/s² his paws can push him with; REACH: how far a paw he stands on may be from its place under him, in leg lengths
 const SPINE = ['pelvis', 'spine1', 'spine2', 'chest'], SWAY = [0.20, 0.11, 0.02, 0], BEAN = [0.62, 0.40, 0.10, -0.16], TWIST = [0.22, 0.30, 0.36, 0.38];
 const HF = { gap: 0, z: 0 }, HB = { gap: 0, z: 0 }, HH = { gap: 0, z: 0 };
 /** This build against Cuervo's: h the height of the back, leg the hind legs, len nose to tail, wide the stance, snout head to nose tip. */
@@ -130,7 +133,7 @@ class Leg {
     const at = (n) => body.rest[n + (s > 0 ? 'L' : 'R')], names = k ? ['scapula', 'humerus', 'radius', 'carpus', 'toesF'] : [null, 'thigh', 'shin', 'meta', 'toesH'];
     Object.assign(this, { k, s, names: names.map((n) => n && n + (s > 0 ? 'L' : 'R')), top: at(names[1]), knee: at(names[2]), ankle: at(names[3]), toe: at(names[4]) });
     this.home = V(this.toe.x, 0, this.toe.z);
-    this.at = V(); this.from = V(); this.to = V(); this.rel = V(); this.off = 0.6; this.down = true; this.p = 0; this.lift = 0; this.free = 0; this.reach = V(); this.step = null; this.pitch = 0; this.curl = 0; this.give = V(); this.pull = 0; this.paddle = 0; this.limp = new Swing(1.7, 0.22); this.loose = 0; this.over = 0; this.way = 0; this.lifted = 0; this.beat = 0; this.load = 0;
+    this.at = V(); this.from = V(); this.to = V(); this.rel = V(); this.off = 0.6; this.down = true; this.p = 0; this.lift = 0; this.free = 0; this.reach = V(); this.step = null; this.pitch = 0; this.curl = 0; this.give = V(); this.pull = 0; this.paddle = 0; this.on = null; this.limp = new Swing(1.7, 0.22); this.loose = 0; this.over = 0; this.way = 0; this.lifted = 0; this.beat = 0; this.load = 0;
     this.long = this.top.distanceTo(this.knee) + (k ? this.knee.distanceTo(this.toe) : this.knee.distanceTo(this.ankle)); // straight
   }
 }
@@ -152,6 +155,7 @@ export class Body {
     for (const b of list) if (b !== bones.pelvis) this.off[b.name] = this.rest[b.name].clone().sub(this.rest[b.parent.name]);
     this.k = measure(this.rest); this.mid = V(0, 0.46 * this.k.h, -0.06 * this.k.len); // the middle of his trunk at rest
     this.place = V(); this.yaw = 0; this.speed = 0; this.spin = 0; this.velocity = V(); this.last = V();
+    this.shove = V(); this.got = 1; // shove: which way and how fast something crowds him, m/s; got: how much of what he wanted his legs could give him
     this.legs = [[0, 1], [0, -1], [1, 1], [1, -1]].map(([k, s]) => new Leg(this, k, s));
     this.phase = 0; this.order = [...ORDER.walk]; this.gait = 'stand'; this.going = false;
     this.bounce = { y: 0, v: 0, a: 0, w: 0 }; // his trunk on his legs: height and pitch, and how fast they change
@@ -162,7 +166,8 @@ export class Body {
     this.gaze = { yaw: new Spring(), pitch: new Spring(), tilt: new Spring(), neck: new Spring() };
     this.look = null; this.heading = 0; this.across = 0; this.pivot = 0; this.stepping = 0; // look: a scene point; heading: how far off to the side he means to go
     this.tilt = 0; this.nose = null; // nose: height above the ground he wants it at, or null
-    this.dip = 0; this.wag = 0; this.wiggle = 0; this.excite = 0; this.breath = 0; this.mouth = new Spring(); this.gape = 0; this.pant = 0; this.shake = 0; this.kick = 0; this.box = 0; this.hop = 0; this.squint = 0; this.lick = 0; this.lap = 0;
+    this.dip = 0; this.wag = 0; this.wiggle = 0; this.excite = 0; this.breath = 0; this.mouth = new Spring(); this.gape = 0; this.pant = 0; this.shake = 0; this.kick = 0; this.box = 0; this.hop = 0; this.squint = 0; this.lick = 0; this.lap = 0; this.grip = 0; // grip: his teeth are shut on something
+    this.puts = 0; this.loose = false; // loose: a Doll has him, and the ground is its business
     this.clock = Math.random() * 9; this.blink = 2; this.shut = 0;
     this.hang = { earLx: new Swing(3.6, 0.28), earLz: new Swing(3.6, 0.28), earRx: new Swing(3.2, 0.26), earRz: new Swing(3.2, 0.26), flew: new Swing(5, 0.25), flewz: new Swing(5, 0.25), tongue: new Swing(2.6, 0.22), tongz: new Swing(2.6, 0.22) };
     this.headAt = V(); this.headV = V(); this.headA = V(); this.fresh = true;
@@ -236,8 +241,9 @@ export class Body {
   units(k) { if (this.size !== 1) for (const p of [this.place, this.headAt, this.noseAt]) p.multiplyScalar(k); }
 
   put(x, z, yaw) {
+    this.puts++;
     x /= this.size; z /= this.size; this.units(1 / this.size);
-    this.place.set(x, this.ground(x, z), z); this.last.copy(this.place); this.yaw = yaw; this.speed = 0; this.velocity.set(0, 0, 0); this.fresh = true;
+    this.place.set(x, this.ground(x, z), z); this.last.copy(this.place); this.yaw = yaw; this.speed = this.spin = this.across = 0; this.velocity.set(0, 0, 0); this.shove.set(0, 0, 0); this.fresh = true;
     this.bounce = { y: 0, v: 0, a: 0, w: 0 }; this.going = false;
     for (const l of this.legs) { this.home(l, l.at); l.from.copy(l.at); l.to.copy(l.at); l.down = true; l.step = null; l.lift = 0; }
     this.level.h.v = this.height();
@@ -259,17 +265,46 @@ export class Body {
   }
   height() { const s = Math.sin(this.yaw) * 0.27 * this.k.len, c = Math.cos(this.yaw) * 0.27 * this.k.len, { x, z } = this.place; return (this.ground(x + s, z + c) + this.ground(x - s, z - c)) / 2; }
 
-  /** speed: m/s ahead; spin: rad/s to his left. */
+  /** On his feet, so that they can take him somewhere. */
+  get afoot() { const S = this.s; return AFOOT.has(this.pose) && S.drop.v < 0.06 * this.k.h && S.air.v < 0.05; }
+
+  /**
+   * His legs carry him; nothing else does. speed, spin and shove are only what he would like. He gets there by pushing on
+   * the paws that are down: none down, and he flies on as he was going; down, and he goes no farther than those legs reach until one of them is set forward.
+   */
+  carry(dt, speed, spin) {
+    const legs = this.legs, K = this.k, able = this.afoot, bears = legs.filter((l) => l.down && !l.free), v = this.velocity;
+    if (!able) speed = spin = 0;
+    if (bears.length) this.spin = spin;
+    // he comes round his haunches: slow, his hind feet mark time and his shoulders are carried round them
+    const yaw = near(this.yaw + this.spin * dt), sin = Math.sin(yaw), cos = Math.cos(yaw), side = spin * K.len * lerp(0.20, 0.07, soft(speed, 0.2, 2));
+    a1.set(sin * speed + cos * side, 0, cos * speed - sin * side); if (able) a1.add(this.shove);
+    a1.sub(v).clampLength(0, bears.length ? GRIP * dt : 0); v.add(a1);
+    // how far he can go on these paws
+    const x0 = this.place.x, z0 = this.place.z, y0 = this.yaw, far = REACH * K.leg, run = this.going && this.stepping > 1.45, before = bears.map((l) => { this.home(l, a2); return Math.hypot(a2.x - l.at.x, a2.z - l.at.z); });
+    const go = (f) => { this.place.x = x0 + v.x * dt * f; this.place.z = z0 + v.z * dt * f; this.yaw = near(y0 + this.spin * dt * f); };
+    let f = 1, up = legs.length - bears.length; go(1);
+    const after = bears.map((l) => { this.home(l, a2); return Math.hypot(a2.x - l.at.x, a2.z - l.at.z); });
+    bears.map((l, i) => i).sort((a, b) => after[b] - after[a]).forEach((i) => {
+      if (after[i] <= before[i] || after[i] <= far && !(bears[i].short > TAUT && after[i] > 0.12 * K.leg)) return;
+      if (this.going && (run || up < 2)) { this.lift(bears[i]); up++; } // its time is up: he steps
+      else f = Math.min(f, after[i] > far ? clamp((far - before[i]) / (after[i] - before[i]), 0, 1) : 0);
+    });
+    if (f < 1) { go(f); v.multiplyScalar(f); this.spin *= f; }
+    this.got = able ? f : 0;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw); this.speed = v.x * s + v.z * c; this.across = v.x * c - v.z * s;
+    this.pivot = soft(Math.abs(this.spin), 0.4, 1.8) * (1 - soft(this.speed, 0.5, 1.6));
+    this.stepping = Math.hypot(this.speed, this.across, this.spin * 0.55 * K.len * (1 - soft(this.speed, 1, 3))); // how fast his forefeet have to travel
+  }
+  /** A paw leaves the ground in the middle of a stride. */
+  lift(l) { l.down = false; l.p = Math.max(l.p, 0.02); l.off = l.p = Math.min(l.p, 0.8); l.from.copy(l.at); l.lift = 0; l.step = null; this.local(l.at, l.rel); }
+
+  /** speed: m/s ahead; spin: rad/s to his left. What he wants, see carry(). */
   update(dt, speed, spin) {
     dt /= this.pace; speed /= this.pace; spin *= this.pace;
     this.units(1 / this.size);
-    this.clock += dt;
-    this.speed = speed; this.spin = spin; this.yaw = near(this.yaw + spin * dt);
-    // he comes round his haunches: slow, his hind feet mark time and his shoulders are carried round them
-    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw); this.across = spin * this.k.len * lerp(0.20, 0.07, soft(speed, 0.2, 2)); this.pivot = soft(Math.abs(spin), 0.4, 1.8) * (1 - soft(speed, 0.5, 1.6));
-    this.stepping = Math.hypot(speed, spin * 0.55 * this.k.len * (1 - soft(speed, 1, 3))); // how fast his forefeet have to travel
-    this.velocity.set(sin * speed + cos * this.across, 0, cos * speed - sin * this.across);
-    this.place.addScaledVector(this.velocity, dt);
+    this.clock += dt; this.shove.divideScalar(this.pace);
+    this.carry(dt, speed, spin); this.shove.set(0, 0, 0);
     const P = POSES[this.pose], S = this.s, K = this.k;
     for (const k of Object.keys(STAND)) if (k !== 'time') { if (Array.isArray(P[k])) { S[k][0].to(P[k][0] * K.wide, dt, P.time * 0.5); S[k][1].to(P[k][1] * K.len, dt, P.time * 0.5); } else S[k].to(k === 'roll' || k === 'bend' ? P[k] * this.side : k === 'drop' ? P[k] * K.h : k === 'back' ? P[k] * K.len : P[k], dt, P.time); }
     S.air.v = soft(Math.abs(S.roll.v), 0.12, 0.95); // his legs come off the ground as he goes over, and find it again as he comes back
@@ -284,9 +319,9 @@ export class Body {
 
   // ---------------------------------------------------------------- where the paws go
   walk(dt) {
-    const u = this.stepping, legs = this.legs, still = this.speed < 0.12 && Math.abs(this.spin) < 0.35 && this.pose !== 'tuck';
+    const u = this.stepping, legs = this.legs, still = Math.hypot(this.speed, this.across) < 0.10 && Math.abs(this.spin) < 0.35 && (this.pose !== 'tuck' || this.speed < 0.3);
     if (still && this.going && legs.every((l) => l.down || l.free)) this.going = false;
-    if (!still && !this.going && this.s.air.v < 0.1) { this.going = true; legs.forEach((l, i) => { l.step = null; l.p = l.down ? Math.min(frac(this.phase + this.order[i]), 0.55) : 0.7; }); }
+    if (!still && !this.going && this.s.air.v < 0.1) { this.going = true; this.start(); legs.forEach((l, i) => { l.step = null; l.p = l.down ? Math.min(frac(this.phase + this.order[i]), i === this.sets ? 1 : 0.55) : 0.7; }); }
     this.gait = !this.going ? 'stand' : u < 1.45 ? 'walk' : u < 3.6 ? 'trot' : u < 5.8 ? 'canter' : 'gallop';
     let [, T, D] = table(TEMPO, Math.max(u, 0.1));
     this.T = T; this.D = D;
@@ -308,7 +343,7 @@ export class Body {
           this.home(l, a1);
           const far = Math.hypot(a1.x - l.at.x, a1.z - l.at.z);
           // once he has stopped no paw sets out again
-          if (!still && (l.p >= D || far > 0.36 * leg)) { l.down = false; l.p = Math.max(l.p, D); l.off = l.p; l.from.copy(l.at); l.lift = 0; this.local(l.at, l.rel); }
+          if (!still && (l.p >= D || far > 0.36 * leg)) { l.p = Math.max(l.p, D); this.lift(l); }
           else F[i] = Math.sin(PI * clamp(l.p / D, 0, 1)) * (PI / 2) / D;
         }
         if (!l.down) {
@@ -325,8 +360,17 @@ export class Body {
         l.step = { t: 0.5, long: 0.22 }; l.from.copy(l.at); l.lift = 0;
       }
     });
+    // walking, one paw is always on its way: with all four down, the one that trails most goes now
+    if (this.going && !still && u > 0.15 && legs.every((l) => l.down)) { const l = legs.reduce((a, b) => (b.p > a.p ? b : a)); if (l.p > 0.25) this.lift(l); }
     if (!this.going) this.shuffle();
     this.push(F, dt);
+  }
+
+  /** He sets off: the paw that is farthest behind goes first, and at once. */
+  start() {
+    let first = 0, most = -1; const [, , D] = table(TEMPO, Math.max(this.stepping, 0.1));
+    this.legs.forEach((l, i) => { if (!l.down || l.free) return; this.home(l, a1, 0.25); const off = Math.hypot(a1.x - l.at.x, a1.z - l.at.z); if (off > most) { most = off; first = i; } });
+    this.phase = frac(D + 0.01 - this.order[first]); this.sets = first;
   }
 
   /** A scene point as he sees it: x to his left, z ahead. */
@@ -442,7 +486,8 @@ export class Body {
       const pull = Math.max(l.pull, 0), on = l.k ? l.s === this.side : 0;
       if (l.k) l.reach.set(l.top.x * 0.8, l.top.y - 0.17 + 0.16 * this.box * on, l.top.z + 0.15 + 0.17 * this.box * on);
       if (!l.k || this.s.air.v > 0.02 || !pull) { this.home(l, a2); l.reach.copy(this.local(a2, a3)); l.reach.y = a2.y - this.place.y; a2.copy(l.reach); } else // the paw it goes back to when he lets it down
-      a2.copy(l.reach).sub(rest[hold]).applyQuaternion(base).add(p[hold]);
+      if (l.on) { a2.copy(l.on).divideScalar(this.size); this.local(a2, a3); a2.set(a3.x, a2.y - this.place.y, a3.z); } // laid on something: that spot, wherever he moves
+      else a2.copy(l.reach).sub(rest[hold]).applyQuaternion(base).add(p[hold]);
       const k = Math.max(this.s.air.v, pull, l.paddle);
       if (l.held === undefined || !l.held) { l.held = V().copy(T); }
       l.held.lerp(a2, ease(dt, 6 + 16 * k)); T.copy(l.held);
@@ -504,7 +549,7 @@ export class Body {
       q[foot].copy(q3);
       p[toes].copy(off[toes]).applyQuaternion(q[foot]).add(p[foot]);
     }
-    if (this.other) this.slide(l, toe, dt);
+    this.slide(l, toe, dt);
     // toes flat on the ground while they bear, trailing in the air
     const loose = Math.max(this.s.air.v, l.paddle);
     const room = p[toes].y + this.place.y - this.ground(l.at.x, l.at.z) - l.toe.y; // his toes trail no lower than the ground lets them
@@ -517,9 +562,10 @@ export class Body {
     if (l.free && loose > 0) this.hangs(l, base, dt, loose); else if (dt) l.over *= Math.exp(-dt * 9);
   }
 
-  /** A leg of another build may come up a little short of its paw: the shoulder or hip slides that last bit, so the paw stays put. */
+  /** At full stretch a leg may come up a little short of its paw: the shoulder or hip slides that last bit, so the paw stays put. How short it was tells carry() that this leg has no more to give. */
   slide(l, toe, dt) {
     const [blade, upper, lower, foot, toes] = l.names, { p } = this, g = l.give;
+    l.short = l.down && !l.free ? toe.distanceTo(p[toes]) / this.k.leg : 0;
     if (l.down && !l.free) g.copy(toe).sub(p[toes]).clampLength(0, 0.07 * this.k.leg);
     else g.multiplyScalar(Math.exp(-dt * 30));
     for (const n of [blade, upper, lower, foot, toes]) if (n) p[n].add(g);
@@ -555,7 +601,8 @@ export class Body {
       for (const [at, thick] of [[p[lower], 0.042], [p[foot], 0.034], [p[toes], 0.028], [tip, 0.012]]) gap = Math.min(gap, at.y + this.place.y - this.ground(this.place.x + sin * at.z + cos * at.x, this.place.z + cos * at.z - sin * at.x) - thick * h0);
       return gap;
     };
-    if (dt) {
+    if (this.loose) l.over = 0;
+    else if (dt) {
       let f = l.over; const g = over(f);
       if (g < -0.001) { // the way that frees it soonest, and then that way until it is free
         const a = over(f + 0.06), b = over(f - 0.06), way = Math.abs(a - b) > 0.003 || !l.way ? (a > b ? 1 : -1) : l.way; l.way = way;
@@ -664,9 +711,9 @@ export class Body {
     set('flewL', H.flew.v * 0.3, 0, H.flew.v * 0.7 + H.flewz.v); set('flewR', H.flew.v * 0.3, 0, -H.flew.v * 0.7 + H.flewz.v);
 
     // mouth and tongue: small quick breaths when he pants
-    const puff = Math.sin(this.breath * 2 * PI), open = this.mouth.to(clamp(Math.max(this.gape, this.pant * (0.62 + 0.10 * puff), this.lick * 0.35, this.lap * 0.3), 0, 1), dt, 0.07);
+    const puff = Math.sin(this.breath * 2 * PI), open = this.mouth.to(this.grip ? 0.16 : clamp(Math.max(this.gape, this.pant * (0.62 + 0.10 * puff), this.lick * 0.35, this.lap * 0.3), 0, 1), dt, 0.07);
     set('jaw', open * 0.44, 0, 0);
-    const out = clamp(this.pant * 0.95 + this.lick, 0, 1), lolls = soft(open, 0.25, 0.7) * out, T = this.bones;
+    const out = this.grip ? 0 : clamp(this.pant * 0.95 + this.lick, 0, 1), lolls = soft(open, 0.25, 0.7) * out, T = this.bones;
     set('tongue1', -0.05 * open + lolls * 0.10, 0, 0); set('tongue2', lolls * 0.42 + H.tongue.v * lolls * 0.4 - this.lap * 0.5, 0.10 * lolls + H.tongz.v * lolls * 0.4, 0); set('tongue3', lolls * 0.85 + H.tongue.v * lolls * 0.7 - this.lap * 0.9, 0.14 * lolls + H.tongz.v * lolls * 0.6, 0);
     const reach = 1 + lolls * 0.95 + this.lap * 0.6 * open; const t2 = this.off.tongue2, t3 = this.off.tongue3; T.tongue2.position.set(0, t2.y, t2.z * reach); T.tongue3.position.set(0, t3.y, t3.z * reach); T.tongue1.scale.set(1 + lolls * 0.35, 1, 1);
 
@@ -677,7 +724,7 @@ export class Body {
     for (const s of ['L', 'R']) set(`eye${s}`, E.pitch, E.yaw, 0);
     this.blink -= dt; if (this.blink < 0) { this.blink = 1.8 + Math.random() * 4.5; this.shut = 1; }
     this.shut = Math.max(0, this.shut - dt / 0.17);
-    const lid = Math.max(Math.sin(this.shut * PI) ** 0.7, this.squint * 0.62, this.shake > 0.2 ? 0.9 : 0);
+    const lid = Math.max(Math.sin(this.shut * PI) ** 0.7, this.squint * 0.62, this.shake > 0.2 ? 0.9 : 0, this.other ? 0.10 : 0.13); // a boxer's lids hang a little even when he is wide awake
     for (const s of ['L', 'R']) { set(`lidU${s}`, lid * 0.62 + E.pitch * 0.5, 0, 0); set(`lidD${s}`, -lid * 0.22 + E.pitch * 0.2, 0, 0); }
 
     // the nub: it goes when he is glad, and all of him goes with it when he is very glad
@@ -691,7 +738,7 @@ export class Body {
   send() {
     const { bones, q, p } = this, done = this._done ??= new Set(['pelvis', 'spine1', 'spine2', 'chest', 'neck1', 'neck2', 'neck3', 'head', ...this.legs.flatMap((l) => l.names.filter(Boolean))]);
     for (const b of this.list) if (done.has(b.name)) { if (b === bones.pelvis) { b.position.copy(p.pelvis); b.quaternion.copy(q.pelvis); } else b.quaternion.copy(q1.copy(q[b.parent.name]).invert().multiply(q[b.name])); }
-    if (this.other) for (const l of this.legs) { const b = bones[l.names[l.k ? 0 : 1]]; b.position.copy(p[b.name]).sub(p[b.parent.name]).applyQuaternion(q1.copy(q[b.parent.name]).invert()); }
+    for (const l of this.legs) { const b = bones[l.names[l.k ? 0 : 1]]; b.position.copy(p[b.name]).sub(p[b.parent.name]).applyQuaternion(q1.copy(q[b.parent.name]).invert()); }
     this.root.updateMatrixWorld(true);
   }
 }

@@ -6,9 +6,9 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 
 | | Ride | Look | More |
 | --- | --- | --- | --- |
-| Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
-| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, J call Boozy, P photo, M sound |
-| Gamepad | Left stick | Right stick | Y view, X jump or rear up, D-pad up call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
+| Touch | Left thumb: push to go, farther to run, lean to turn, pull down to back up | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
+| Keyboard | W A S D or arrows (S backs up), Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, J call Boozy, P photo, M sound |
+| Gamepad | Left stick, pull back to back up | Right stick | Y view, X jump or rear up, D-pad up call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
 
 There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
 
@@ -20,13 +20,17 @@ There are four views (behind him, beside him, on his back, Free look), three tim
 
 **Cuervo** is the boxer. Whistle and he comes at a run. Rub him with your hand: he leans, tilts his head, and rolls over if you find the right spot. Then he goes back to being a boxer, sniffing about, play bowing and tearing around in circles.
 
-**Boozy** is the toy Aussie, half Cuervo's size and in charge of him. Call him and somebody sings his name. Scratch his rump and his whole back end goes. He follows you like a shadow, asks for things in a tiny stuttering voice, and takes Cuervo's bed when he fancies it.
+**Boozy** is the toy Aussie, under half Cuervo's size and in charge of him. Call him and somebody sings his name. Scratch his rump and his whole back end goes. He follows you like a shadow, asks for things in a tiny stuttering voice, and takes Cuervo's bed when he fancies it.
+
+**Together** they play. Cuervo bows with his behind in the air and waits for Boozy to come and chase him, and lies down for him at the end. An old rope lies about near the barn: now and then Boozy brings Cuervo the other end of it, and Cuervo, ten times his weight, lets himself be pulled in.
 
 ## How he moves
 
 There is no looped animation sliding over a floor. His body is a mass that only gravity and his hooves can move.
 
 - A planted hoof is a fixed point in the world. His body travels over it, and it lifts when the leg runs out of reach.
+- The dogs move by the same rule: the paws that are down carry the body, and it goes no farther than they reach.
+- A dog that lies down or rolls over is handed to a real physics engine: weight, ground and joints decide how he lies, and his muscles only lead. It is fetched after the ride begins and sleeps when he does.
 - Legs only push, within the grip a hoof has on dirt. With no hoof down, he falls freely until the next one lands.
 - Elbows, knees, stifles, hocks and fetlocks stop where a real horse's do.
 - Head and neck are weights on a spring, carried by the withers. The loin folds and opens with every gallop stride.

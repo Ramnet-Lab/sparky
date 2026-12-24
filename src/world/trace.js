@@ -5,7 +5,7 @@
  * Rays run in the shaders of any WebGPU device; there is no use of ray tracing hardware, which browsers do not offer.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, abs, clamp, dot, float, floor, fract, max, min, mix, normalize, positionWorld, screenCoordinate, screenUV, select, sin, texture, textureLoad, uniform, varying, attribute, storage, int, instancedArray, instanceIndex, vertexIndex, computeSkinning, vec2, vec3, vec4, wgslFn, exp, smoothstep, length, cos, sqrt } from 'three/tsl';
+import { Fn, abs, clamp, dot, float, floor, fract, max, min, mix, normalize, positionWorld, screenCoordinate, select, sin, texture, textureLoad, uniform, varying, attribute, storage, int, instancedArray, instanceIndex, vertexIndex, computeSkinning, vec2, vec3, vec4, wgslFn, exp, smoothstep, length, cos, sqrt } from 'three/tsl';
 import { onShift, share } from './space.js';
 
 const W = 512, LEAF = 4;
@@ -66,6 +66,17 @@ class Boxes {
   }
 }
 
+/** computeSkinning reads the bare numbers of a mesh, and a small file packs them as short integers: the same mesh with plain ones. */
+const plain = (mesh) => {
+  const made = {}, spread = (name, size, Kind) => {
+    const a = mesh.geometry.getAttribute(name), out = new Kind(a.count * size);
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < size; c++) out[i * size + c] = a.getComponent(i, c);
+    return new THREE.BufferAttribute(out, size);
+  };
+  for (const [name, size, Kind] of [['position', 3, Float32Array], ['skinIndex', 4, Uint32Array], ['skinWeight', 4, Float32Array]]) made[name] = spread(name, size, Kind);
+  return { geometry: { getAttribute: (name) => made[name] }, skeleton: mesh.skeleton, bindMatrix: mesh.bindMatrix, bindMatrixInverse: mesh.bindMatrixInverse };
+};
+
 /** Nearest triangle along a ray: its normal turned toward the ray, and the distance, or -1. With `any`, the first one found. */
 const follow = wgslFn(`
 fn follow(box: texture_2d<f32>, tri: texture_2d<f32>, o: vec3f, d: vec3f, far: f32, any: f32) -> vec4f {
@@ -123,10 +134,10 @@ class Bounce extends THREE.Light { constructor() { super(); this.isBounce = true
 class BounceNode extends THREE.AnalyticLightNode {
   static get type() { return 'BounceNode'; }
   setup(builder) {
-    const { seen, was, on } = this.light.user;
+    const { seen, was, on, part, edge } = this.light.user;
     const c = was.mul(vec4(positionWorld, 1)).toVar(), at = vec2(c.x.div(c.w).mul(0.5).add(0.5), float(0.5).sub(c.y.div(c.w).mul(0.5))).toVar();
     const inside = select(at.x.greaterThan(0.002).and(at.x.lessThan(0.998)).and(at.y.greaterThan(0.002)).and(at.y.lessThan(0.998)).and(c.w.greaterThan(0)), on, float(0));
-    const got = mix(vec4(0, 0, 0, 1), seen.sample(at), inside).toVar();
+    const got = mix(vec4(0, 0, 0, 1), seen.sample(min(at.mul(part), edge)), inside).toVar();
     builder.context.ambientOcclusion.mulAssign(got.a);
     builder.context.irradiance.addAssign(got.rgb);
   }
@@ -169,16 +180,18 @@ export class Traced {
     })());
     // the sun on every point of his skin, found once a frame; coat, fur and body hairs all read it from there
     const skins = new Map(), hairs = new Map();
+    this.corner = new THREE.Box2(new THREE.Vector2(), new THREE.Vector2());
     this.touches = [[horse.meshes.coat, horse.fur, horse.meshes.coatHairs], [dog.coat, dog.fur, dog.meshes.hairs]].map(([coat, fur, single]) => {
     const skin = coat.geometry.getAttribute('position').count, seen = instancedArray(skin, 'float'), whole = uniform(coat.matrixWorld), read = storage(seen.value, 'float', skin).toReadOnly();
     for (const m of [coat, ...fur]) skins.set(m.material, read);
     if (single) hairs.set(single.material, read);
-    return Fn(() => {
-      const p = whole.mul(vec4(computeSkinning(coat), 1)).xyz.add(share.sun.mul(0.02)).toVar();
+    const job = Fn(() => {
+      const p = whole.mul(vec4(computeSkinning(plain(coat)), 1)).xyz.add(share.sun.mul(0.02)).toVar();
       const light = float(0).toVar();
       for (const k of [-0.5, 0.5]) light.addAssign(select(follow({ box: texture(him.box), tri: texture(him.tri), o: p, d: normalize(share.sun.add(vec3(k * SOFT, k * SOFT, -k * SOFT))), far: float(4), any: float(1) }).w.greaterThan(0), float(0), float(0.5)));
       seen.element(instanceIndex).assign(light);
     })().compute(skin);
+    return Object.assign(job, { seen });
     });
     const shade = Fn((_, builder) => {
       if (skins.has(builder.material)) return varying(skins.get(builder.material).element(vertexIndex));
@@ -249,16 +262,20 @@ export class Traced {
   }
 
   build() {
-    const half = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.5).floor(); // right from the start: anything already drawn with a buffer keeps hold of it
-    const make = () => { const t = new THREE.RenderTarget(half.x, half.y, { type: THREE.HalfFloatType, depthBuffer: false }); t.texture.generateMipmaps = false; return t; };
-    this.raw = make(); this.kept = [make(), make()];
-    this.seen = texture(this.kept[0].texture); this.past = texture(this.kept[1].texture);
+    // Made once, big enough for this screen, and never made again: whatever was drawn with a buffer keeps hold of it, and
+    // a frame that holds a thrown away buffer is not drawn at all. A smaller picture uses a corner of them.
+    const now = this.renderer.getDrawingBufferSize(new THREE.Vector2()), sharp = this.renderer.getPixelRatio(), side = Math.max(screen.width, screen.height) * sharp;
+    const room = this.room = new THREE.Vector2(Math.min(Math.max(now.x, side), 3840), Math.min(Math.max(now.y, side * 0.7), 2400)).multiplyScalar(0.5).ceil();
+    const make = () => { const t = new THREE.RenderTarget(room.x, room.y, { type: THREE.HalfFloatType, depthBuffer: false }); t.texture.generateMipmaps = false; return t; };
+    this.raw = make(); this.calm = make(); this.kept = make();
+    this.seen = texture(this.kept.texture);
+    this.part = uniform(new THREE.Vector2(1, 1)); this.edge = uniform(new THREE.Vector2(1, 1)); // how much of them is in use, and its last whole texel
     this.was = uniform(new THREE.Matrix4()); this.on = uniform(0);
     this.back = uniform(new THREE.Matrix4()); this.eye = uniform(new THREE.Vector3()); this.tick = uniform(0); this.size = uniform(new THREE.Vector2(4, 4)); this.keep = uniform(0);
     this.skylight = uniform(new THREE.Color()); this.sunlight = uniform(new THREE.Color());
     if (Bounce.registerNode) Bounce.registerNode(BounceNode); else this.renderer.library.addLight(BounceNode, Bounce);
     const light = new Bounce();
-    light.user = { seen: this.seen, was: this.was, on: this.on };
+    light.user = { seen: this.seen, was: this.was, on: this.on, part: this.part, edge: this.edge };
     this.scene.add(light);
   }
 
@@ -276,7 +293,7 @@ export class Traced {
 
     const trace = new THREE.NodeMaterial();
     trace.fragmentNode = Fn(() => {
-      const at = screenUV.toVar(), out = vec4(0, 0, 0, 1).toVar(), p = place(at).toVar(), far = length(p.sub(eye)).toVar();
+      const at = screenCoordinate.xy.div(size).toVar(), out = vec4(0, 0, 0, 1).toVar(), p = place(at).toVar(), far = length(p.sub(eye)).toVar();
       const nearHim = length(p.sub(center)).lessThan(4.6).or(length(p.sub(second)).lessThan(2.2)).toVar();
       const q = p.sub(barnAt).toVar(), nearBarn = barn ? abs(q.x).lessThan(12).and(q.z.greaterThan(-25)).and(q.z.lessThan(7)).and(q.y.lessThan(10)).toVar() : null;
       THREE.TSL.If(far.lessThan(60).and(nearBarn ? nearHim.or(nearBarn) : nearHim), () => {
@@ -309,14 +326,14 @@ export class Traced {
       return out;
     })();
 
-    const rawAt = texture(this.raw.texture), { past, was, keep } = this;
+    const rawAt = texture(this.raw.texture), { seen, was, keep, part, edge } = this;
     const calm = new THREE.NodeMaterial();
     calm.fragmentNode = Fn(() => {
-      const at = screenUV.toVar(), p = place(at).toVar(), far = length(p.sub(eye)).toVar();
+      const at = screenCoordinate.xy.div(size).toVar(), p = place(at).toVar(), far = length(p.sub(eye)).toVar();
       const n = facing(at, p, px).toVar(), sum = vec4(0).toVar(), all = float(0).toVar(), lo = vec4(9).toVar(), hi = vec4(0).toVar();
       THREE.TSL.If(far.greaterThan(70), () => { sum.assign(vec4(0, 0, 0, 1)); all.assign(1); }).Else(() => {
         for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
-          const o = at.add(px.mul(vec2(x * 2, y * 2))), v = rawAt.sample(o).toVar(), away = abs(dot(place(o).sub(p), n));
+          const o = at.add(px.mul(vec2(x * 2, y * 2))), v = rawAt.sample(min(o.mul(part), edge)).toVar(), away = abs(dot(place(o).sub(p), n));
           const w = exp(away.negate().div(far.mul(0.006).add(0.02))).mul(Math.exp(-(x * x + y * y) / 5)).add(1e-4);
           sum.addAssign(v.mul(w)); all.addAssign(w);
           lo.assign(min(lo, v)); hi.assign(max(hi, v));
@@ -324,7 +341,7 @@ export class Traced {
       });
       const fresh = sum.div(all).toVar(), c = was.mul(vec4(p, 1)).toVar(), old = vec2(c.x.div(c.w).mul(0.5).add(0.5), float(0.5).sub(c.y.div(c.w).mul(0.5))).toVar();
       const inside = old.x.greaterThan(0).and(old.x.lessThan(1)).and(old.y.greaterThan(0)).and(old.y.lessThan(1));
-      const before = clamp(past.sample(old), mix(fresh, lo, 0.6), mix(fresh, hi, 0.6));
+      const before = clamp(seen.sample(min(old.mul(part), edge)), mix(fresh, lo, 0.6), mix(fresh, hi, 0.6));
       return mix(fresh, before, select(inside, keep, float(0)));
     })();
     this.quads = [new THREE.QuadMesh(trace), new THREE.QuadMesh(calm)];
@@ -351,21 +368,23 @@ export class Traced {
   after(depth) {
     const { renderer, camera } = this;
     if (!this.quads) this.passes(depth);
-    renderer.getDrawingBufferSize(this.size.value).multiplyScalar(0.5).floor();
-    const { x, y } = this.size.value;
-    if (this.raw.width !== x || this.raw.height !== y) { for (const t of [this.raw, ...this.kept]) t.setSize(x, y); this.lost = true; }
+    const size = this.size.value, { room } = this, x = size.x, y = size.y;
+    renderer.getDrawingBufferSize(size).multiplyScalar(0.5).floor().min(room);
+    if (size.x !== x || size.y !== y) {
+      for (const t of [this.raw, this.calm]) { t.viewport.set(0, 0, size.x, size.y); t.scissor.set(0, 0, size.x, size.y); }
+      this.part.value.copy(size).divide(room); this.edge.value.copy(size).subScalar(0.5).divide(room);
+      this.corner.max.copy(size); this.lost = true;
+    }
     this.back.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     this.eye.value.copy(camera.position);
     this.tick.value = (this.tick.value + 1) % 64;
     this.keep.value = this.lost ? 0 : 0.9;
     this.lost = false;
-    const old = renderer.getRenderTarget(), [now, last] = this.kept;
-    this.past.value = now.texture; // what the picture just used
+    const old = renderer.getRenderTarget();
     renderer.setRenderTarget(this.raw); this.quads[0].render(renderer);
-    renderer.setRenderTarget(last); this.quads[1].render(renderer);
+    renderer.setRenderTarget(this.calm); this.quads[1].render(renderer);
     renderer.setRenderTarget(old);
-    this.kept.reverse();
-    this.seen.value = this.kept[0].texture;
+    renderer.copyTextureToTexture(this.calm.texture, this.kept.texture, this.corner);
     this.was.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.on.value = 1;
   }

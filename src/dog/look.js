@@ -14,7 +14,7 @@ class CoatLight extends StrandLightingModel {
 class Coat extends StrandMaterial { setupLightingModel() { return new CoatLight(this.wrapAmount, this.throughAmount, this.shadeTint); } }
 
 /** His photographs, read against how he looks in this evening light: a golden fawn, and a mask of charcoal that still shows its hair. */
-const own = (c) => c.mul(vec3(0.97, 1.13, 1.16)).add(vec3(0.0115, 0.0105, 0.0100));
+const own = (c) => c.mul(vec3(0.95, 1.18, 1.32)).add(vec3(0.012, 0.013, 0.016));
 
 /** maps: { color, aux }, aux = shade in the folds, hair pattern, hair length (0 is bare skin).
  *  long: how long the fur on the shells is. tint: how the painted color is read. tip: where the wet nose begins, from to, along z. */
@@ -64,19 +64,23 @@ export function makeHairs(maps, { tint = own, size = 1 } = {}) {
   return m;
 }
 
-/** Big dark brown eyes: a round pupil, a black rim, a little white where he looks away from. eyes: [{ c, g }] left, right. iris: above 1, less white shows. */
-export function makeEye(eyes, { iris: wide = 1 } = {}) {
-  const m = new THREE.MeshPhongNodeMaterial({ shininess: 500, specular: 0xb0b0b0 }), p = positionGeometry, left = p.x.greaterThan(0);
+/** Big brown eyes under wet lids: a deep iris that lights up low down, a black rim, and he looks up at you, so white shows under it. eyes: [{ c, g }] left, right.
+ *  iris: how large it is, up: how far he looks up from straight ahead, hue: the brown where the light gets in. */
+export function makeEye(eyes, { iris: wide = 1, up: lift = 0.10, hue = [0.075, 0.027, 0.009] } = {}) {
+  const m = new THREE.MeshPhongNodeMaterial({ shininess: 900, specular: 0xffffff }), p = positionGeometry, left = p.x.greaterThan(0);
   const c = select(left, vec3(...eyes[0].c), vec3(...eyes[1].c)), g = select(left, vec3(...eyes[0].g), vec3(...eyes[1].g)), s = select(left, vec3(...eyes[0].out), vec3(...eyes[1].out)), t = select(left, vec3(...eyes[0].up), vec3(...eyes[1].up));
-  const d = normalize(p.sub(c)), u = dot(d, s), v = dot(d, t), r = vec2(u, v).length().div(wide), front = dot(d, g);
-  const streak = mx_noise_float(vec2(atan(v, u).mul(8), r.mul(6))).mul(0.25).add(1);
-  const iris = mix(vec3(0.016, 0.006, 0.003), vec3(0.062, 0.021, 0.007), smoothstep(0.30, -0.62, v).mul(smoothstep(0.30, 0.62, r))).mul(streak);
-  const white = mix(vec3(0.42, 0.35, 0.31), vec3(0.30, 0.13, 0.10), smoothstep(0.88, 1.0, r));
-  const col = mix(mix(iris, vec3(0.0015), smoothstep(0.40, 0.34, r)), vec3(0.008, 0.005, 0.004), smoothstep(0.66, 0.74, r));
-  m.colorNode = mix(col, white, smoothstep(0.785, 0.835, r).max(select(front.lessThan(0.1), 1, 0)));
+  const d = normalize(p.sub(c)), u = dot(d, s).add(0.05), w = dot(d, t), v = w.sub(lift), r = vec2(u, v).length().div(wide), front = dot(d, g);
+  const streak = mx_noise_float(vec2(atan(v, u).mul(9), r.mul(5))).mul(0.34).add(1);
+  const iris = mix(vec3(0.013, 0.005, 0.0025), vec3(...hue), smoothstep(0.42, -0.50, v).mul(smoothstep(0.24, 0.58, r))).mul(streak);
+  const white = mix(vec3(0.38, 0.33, 0.30), vec3(0.34, 0.10, 0.085), smoothstep(0.02, -0.55, u.add(0.52).mul(1.2)).max(smoothstep(0.90, 1.02, r.mul(wide)).mul(0.7))); // red in the inner corner
+  const col = mix(mix(iris, vec3(0.0012), smoothstep(0.34, 0.27, r)), vec3(0.007, 0.004, 0.003), smoothstep(0.58, 0.67, r));
+  const under = smoothstep(0.62, 0.22, w); // the upper lid shades the ball under it
+  m.colorNode = mix(col, white, smoothstep(0.69, 0.745, r).max(select(front.lessThan(0.1), 1, 0))).mul(under.mul(0.8).add(0.2));
   const up3 = cameraViewMatrix.transformDirection(vec3(0, 1, 0)), up = dot(normalView, up3), fres = pow(float(1).sub(clamp(dot(normalView, positionViewDirection), 0, 1)), 3).mul(0.5).add(0.05);
   const bounce = dot(normalView, positionViewDirection).mul(2).mul(up).sub(dot(positionViewDirection, up3));
-  m.emissiveNode = coatUniforms.sky.mul(fres.mul(smoothstep(0, 0.45, up)).mul(0.28).add(smoothstep(0.45, 0.72, bounce).mul(0.14)));
+  // the bright sky lies on the wet ball as one small soft window, not as a band across it
+  const spot3 = smoothstep(0.21, 0.10, vec2(dot(d, s).sub(0.16), w.sub(0.30).mul(1.3)).length());
+  m.emissiveNode = coatUniforms.sky.mul(under.mul(0.6).add(0.4)).mul(fres.mul(smoothstep(0, 0.45, up)).mul(0.05).add(smoothstep(0.35, 0.75, bounce).mul(0.010)).add(spot3.mul(0.11)));
   return m;
 }
 

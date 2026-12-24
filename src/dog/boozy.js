@@ -19,7 +19,7 @@ const FLUFF = {
     return p.z > h.z + 0.02 && p.y > h.y - 0.06 ? short : p.y < 0.24 ? short * 1.3 : 0; // the locks cover the rest of him
   },
 };
-export const loadBoozy = (how = {}) => loadPet('boozy', { coat: { ...COAT, skin: (maps, o) => COAT.skin(maps, { long: 0.006, ...o }), eye: (e) => COAT.eye(e, { iris: 1.18 }) }, hair: FLUFF, silk: {}, locks: 9000, scale: 0.5, ...how });
+export const loadBoozy = (how = {}) => loadPet('boozy', { coat: { ...COAT, skin: (maps, o) => COAT.skin(maps, { long: 0.006, ...o }), eye: (e) => COAT.eye(e, { iris: 1.10, up: 0.15, hue: [0.050, 0.018, 0.007] }) }, hair: FLUFF, silk: {}, locks: 9000, scale: 0.42, ...how });
 
 const bark = (dog) => (dog.sound.index?.sprite?.yap ? 'yap' : 'yip');
 const SOUNDS = { bark, woo: bark, whine: 'peep', grunt: 'peep', growl: 'growlet', yip: 'yip', call: () => (R() < 0.75 ? 'boozy' : 'whistle2') };
@@ -33,7 +33,7 @@ export class Boozy extends Dog {
 
   odds(pool) {
     const pal = this.pal, up = pal?.body.pose === 'stand';
-    return { follow: 6, sniff: 1.2, watch: 1, beg: 0.9, zoom: 0.8 * (1 - this.puff) ** 2, bow: 0.8 * (1 - this.puff), rest: 0.2 + 2.5 * this.puff, roll: 0.4, stretch: this.puff < 0.2 ? 0.4 : 0, drink: pool ? 1 + 2 * this.puff : 0, lord: pal ? 2.2 : 0, nip: up ? 1.1 : 0 };
+    return { follow: 6, sniff: 1.2, watch: 1, beg: 0.9, zoom: 0.8 * (1 - this.puff) ** 2, bow: 0.8 * (1 - this.puff), rest: 0.2 + 2.5 * this.puff, stretch: this.puff < 0.2 ? 0.4 : 0, drink: pool ? 1 + 2 * this.puff : 0, lord: pal ? 2.2 : 0, nip: up ? 1.1 : 0 };
   }
   lasts() { return { ...super.lasts(), follow: 8 + R() * 10, beg: 5, lord: 12, nip: 9 }; }
   roam() { this.side = R() < 0.8 ? this.side : -this.side; this.begin('follow', 8 + R() * 9); }

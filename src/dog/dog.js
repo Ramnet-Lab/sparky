@@ -34,7 +34,7 @@ export class Dog {
     this.stays = own.stays ?? 2.5; this.beside = own.beside ?? 1.75; // how long he keeps at her side once she stands, and how far out
     this.sounds = { ...SOUNDS, ...own.sounds }; this.shadows = !!own.shadows; this.boss = !!own.boss; this.tracks = !!own.tracks; // tracks: the grass and the horses follow him
     this.ring = []; this.puffing = 0;
-    this.path = new Path(blockers, trees, this.half);
+    this.path = new Path(blockers, trees, this.half); this.path.reckless = this.tall < 0.4; // a small dog goes under the rails
     this.root = dog.root; this.place = this.body.place;
     this.speed = 0; this.spin = 0; this.doing = 'follow'; this.t = 0; this.long = 9; this.part = 0; this.side = -1; this.goal = new THREE.Vector3(); this.eyed = new THREE.Vector3(); this.puff = 0; this.last = '';
     this.called = 0; // 0 his own dog, 1 on his way, 2 here with her
@@ -45,7 +45,7 @@ export class Dog {
     this.onNews = null; // ('here' | 'gone' | 'bark' | 'whistled')
     this.her = null; // set by the game: her on her own feet ({ on, place, yaw, speed }); while on, a whistle means her, not the horse
     this.body.onPaw = (leg, speed) => this.paw(leg, speed);
-    onShift((dx, dz) => { this.body.shift(dx, dz); this.goal.x += dx; this.goal.z += dz; this.old.x += dx; this.old.z += dz; });
+    onShift((dx, dz) => { this.body.shift(dx, dz); this.goal.x += dx; this.goal.z += dz; this.old.x += dx; this.old.z += dz; if (this.was) { this.was.x += dx; this.was.z += dz; } });
     Dog.all.push(this);
   }
 
@@ -109,7 +109,7 @@ export class Dog {
 
   steer(dt) {
     const p = this.place, b = this.body, s = this.stride, u = this.speed;
-    const up = b.pose === 'stand' || b.pose === 'tuck' || b.pose === 'drink', free = up && b.s.drop.v < 0.05 && b.s.air.v < 0.05 && Math.abs(b.s.pitch.v) < 0.2;
+    const up = b.pose === 'stand' || b.pose === 'tuck' || b.pose === 'drink' || b.pose === 'tug', free = up && (b.pose === 'tug' || b.s.drop.v < 0.05) && b.s.air.v < 0.05 && Math.abs(b.s.pitch.v) < 0.2;
     let want = free ? this.wish : 0, w = 0, head = free ? this.turn : 0;
     if (want > 0) {
       const reach = 1.6 + u * 0.75;
@@ -136,11 +136,21 @@ export class Dog {
     this.speed = clamp(want, u - push * dt, u + push * dt);
     const twist = 13 + 9 * soft(u, 0.5, 3); this.spin += clamp(w - this.spin, -twist * dt, twist * dt); b.heading = clamp(head, -1.2, 1.2); // he looks where he means to go, his shoulders go after his head, and the rest of him comes round
     b.update(dt, this.speed, this.spin);
-    // whatever pushed him there, he is never inside a rail, a trunk or a leg of the horse
-    const out = (cx, cz, r) => { const dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz); if (d < r && d > 1e-4) { const k = Math.min((r - d) / d, 2.4 * dt / d); p.x += dx * k; p.z += dz * k; } };
+    this.speed *= b.got; this.spin *= b.got; // what his legs did not give him he has not got
+    // the horse, and where it will be in a moment: he steps out of its way, on his own feet
+    const out = (cx, cz, r) => { const dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz); if (d < r && d > 1e-4) this.crowd(dx / d, dz / d, r - d, s.speed); };
     const sx = Math.sin(s.yaw), sz = Math.cos(s.yaw);
-    if (Math.hypot(p.x - s.place.x, p.z - s.place.z) < 3) for (const k of [-0.75, 0, 0.75]) out(s.place.x + sx * k, s.place.z + sz * k, 0.68 - 0.17 + this.half);
+    const soon = (s.way ?? 1) * s.speed * (b.afoot ? 0.5 : 1);
+    if (Math.hypot(p.x - s.place.x, p.z - s.place.z) < 3 + Math.abs(soon)) { const far = Math.abs(soon), n = Math.ceil(far / 0.6); for (const k of [-0.75, 0, 0.75]) out(s.place.x + sx * k, s.place.z + sz * k, 0.68 - 0.17 + this.half); for (let i = 1; i <= n; i++) { const k = Math.sign(soon) * (0.75 + far * i / n); out(s.place.x + sx * k, s.place.z + sz * k, 0.4 + this.half); } }
     this.apart(dt);
+    // walls, doors, trunks and rails have the last word, whatever pushed him
+    const was = (this.was ??= { x: p.x, z: p.z });
+    if (Math.abs(p.x - was.x) + Math.abs(p.z - was.z) > 1e-4) { this.path.around(p.x, p.z, 2); const stop = this.path.hold(p, b.yaw, this.sizes, was); if (stop > 0.2) this.speed *= 1 - 0.8 * stop; }
+  }
+  /** Something wants the room he is in: `deep` into it, he goes that way, by stepping there. Down on the ground, he gets up first. */
+  crowd(x, z, deep, pace = 0) {
+    const u = Math.min(deep * 9, Math.max(2.2, pace * 1.3)), w = this.body.shove; w.x += x * u; w.z += z * u; w.clampLength(0, 3.4);
+    if (deep > 0.03 && !this.body.afoot) this.roused = 0.5;
   }
 
   /** No part of him is in another dog, or in her. */
@@ -158,21 +168,21 @@ export class Dog {
     const p = this.place;
     for (const [a, r] of this.sizes) {
       const dx = p.x + sx * a - x, dz = p.z + sz * a - z, d = Math.hypot(dx, dz), in_ = r + round - d;
-      if (in_ > 0 && d > 1e-4) { const k = Math.min(in_, 1.2 * dt) / d; p.x += dx * k; p.z += dz * k; }
+      if (in_ > 0 && d > 1e-4) this.crowd(dx / d, dz / d, in_);
     }
   }
 
   /** Down and up again the way a dog does it: never from his back straight to his feet. */
   posture(dt) {
-    const b = this.body, line = ['stand', 'sit', 'lie', 'belly'];
-    this.held += dt;
-    let i = line.indexOf(b.pose), j = line.indexOf(this.want);
-    if (i < 0 || j < 0) { if (b.pose !== this.want && this.speed < (this.want === 'tuck' ? 99 : 0.3)) { b.pose = this.want; this.held = 0; } return; }
-    if (i === j || this.held < POSES[b.pose].time * 0.9 * b.pace || (i === 0 && this.speed > 0.2)) return;
-    b.pose = i === 0 || j === 0 && i < 3 ? (j === 3 ? 'lie' : this.want) : line[i + Math.sign(j - i)]; this.held = 0;
+    const b = this.body, line = ['stand', 'sit', 'lie', 'belly'], want = this.roused > 0 ? 'stand' : this.want;
+    this.held += dt; this.roused = Math.max(0, (this.roused ?? 0) - dt);
+    let i = line.indexOf(b.pose), j = line.indexOf(want);
+    if (i < 0 || j < 0) { if (b.pose !== want && (want === 'tuck' || b.stepping < 0.3)) { b.pose = want; this.held = 0; } return; }
+    if (i === j || this.held < POSES[b.pose].time * 0.9 * b.pace || (i === 0 && b.stepping > 0.2)) return;
+    b.pose = i === 0 || j === 0 && i < 3 ? (j === 3 ? 'lie' : want) : line[i + Math.sign(j - i)]; this.held = 0;
   }
 
-  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.sky = 0; b.stretch = 0; b.shake = 0; b.bean = 0; b.sky = 0; b.kick = 0; b.proud = 0; b.legs.forEach((l) => { l.pull = 0; l.paddle = 0; }); this.lapping = false; }
+  begin(doing, long = 8) { this.last = this.doing; this.doing = doing; this.t = 0; this.long = long; this.part = 0; this.want = 'stand'; this.stuck = 0; const b = this.body; b.nose = null; b.box = 0; b.tilt = 0; b.sky = 0; b.stretch = 0; b.shake = 0; b.bean = 0; b.sky = 0; b.kick = 0; b.proud = 0; b.legs.forEach((l) => { l.pull = 0; l.paddle = 0; l.on = null; }); this.lapping = false; }
 
   /** What next? He leans to play when he is fresh and to lying down when he is not. */
   choose() {
@@ -189,9 +199,9 @@ export class Dog {
   /** While the horse goes. */
   roam() { const r = R(); this.side = R() < 0.72 ? this.side : -this.side; return r < 0.60 ? this.begin('follow', 7 + R() * 9) : r < 0.80 && this.puff < 0.6 ? this.begin('scout', 9) : this.begin('sniff', 3.5); }
   /** How much he fancies each thing now; pool: water near enough, or none. */
-  odds(pool) { return { sniff: 3, zoom: 2.6 * (1 - this.puff) ** 2, bow: 2.2 * (1 - this.puff), watch: 1.4 + this.puff, rest: 0.4 + 4 * this.puff, roll: 0.9, stretch: this.puff < 0.2 ? 0.7 : 0, drink: pool ? 1 + 2.5 * this.puff : 0 }; }
+  odds(pool) { return { sniff: 3, zoom: 2.6 * (1 - this.puff) ** 2, bow: 2.2 * (1 - this.puff), watch: 1.4 + this.puff, rest: 0.4 + 4 * this.puff, stretch: this.puff < 0.2 ? 0.7 : 0, drink: pool ? 1 + 2.5 * this.puff : 0 }; }
   /** And how long each lasts, s. */
-  lasts() { return { sniff: 8 + R() * 8, zoom: 5.5 + R() * 4, bow: 5.5, watch: 7 + R() * 7, rest: 14 + R() * 14, box: 4.6, roll: 8 + R() * 4, shake: 1.6, stretch: 2.6, drink: 26 }; }
+  lasts() { return { sniff: 8 + R() * 8, zoom: 5.5 + R() * 4, bow: 5.5, watch: 7 + R() * 7, rest: 14 + R() * 14, shake: 1.6, stretch: 2.6, drink: 26 }; }
 
   /** What he may do first when the barn doors open. */
   firsts() { return ['zoom', 'scout', 'sniff', 'bow', 'stretch', 'watch', 'follow', 'shake']; }
@@ -230,7 +240,7 @@ export class Dog {
     for (let i = 0; i < 12; i++) {
       const h = a + (i % 2 ? 1 : -1) * i * 0.13, x = s.place.x + Math.sin(h) * far, z = s.place.z + Math.cos(h) * far;
       this.path.around(x, z, 4);
-      if (deep(x, z) > 0.02 || this.path.clear(x, z, h + Math.PI, 2.5) < 2.4 || this.path.clear(x, z, h, 1.2) < 1.1) continue;
+      if (deep(x, z) > 0.02 || !this.path.open(x, z, 0.5) || this.path.clear(x, z, h + Math.PI, 2.5) < 2.4 || this.path.clear(x, z, h, 1.2) < 1.1) continue;
       this.put(x, z, h + Math.PI); this.speed = 7; return;
     }
   }
@@ -266,10 +276,13 @@ export class Dog {
     } else { this.face(s.place.x, s.place.z); this.body.look = this.eyed.set(s.place.x, s.place.y + 1.5, s.place.z); this.body.wag = 0.8; if (this.t > 0.7 && this.part === 1) { this.part = 2; if (R() < 0.6) this.bark(); } if (away < 4.5) this.t = 99; }
   }
 
+  /** Something the two of them play together: see play.js. */
+  game(dt) { this.play?.turn(this, dt); }
+
   // ---------------------------------------------------------------- his own amusements
   around(least, most, turn = 1.4) { // a clear spot near the horse
     const s = this.stride, p = this.place, a0 = Math.atan2(p.x - s.place.x, p.z - s.place.z);
-    for (let i = 0; i < 10; i++) { const a = a0 + (R() - 0.5) * 2 * turn, r = least + R() * (most - least), x = s.place.x + Math.sin(a) * r, z = s.place.z + Math.cos(a) * r; this.path.around(x, z, 3); if (deep(x, z) < 0 && this.path.clear(x, z, 0, 0.7) > 0.6 && this.path.clear(x, z, Math.PI, 0.7) > 0.6) { this.goal.set(x, 0, z); return true; } }
+    for (let i = 0; i < 10; i++) { const a = a0 + (R() - 0.5) * 2 * turn, r = least + R() * (most - least), x = s.place.x + Math.sin(a) * r, z = s.place.z + Math.cos(a) * r; this.path.around(x, z, 3); if (deep(x, z) < 0 && this.path.open(x, z, this.half + 0.1) && this.path.clear(x, z, 0, 0.7) > 0.6 && this.path.clear(x, z, Math.PI, 0.7) > 0.6) { this.goal.set(x, 0, z); return true; } }
     this.goal.copy(p); return false;
   }
   sniff(dt) {
@@ -306,13 +319,6 @@ export class Dog {
     if (!this.part) { this.part = 1; this.around(2.8, 5.5, 0.8); }
     if (this.go(this.goal.x, this.goal.z, 1.3, 0.4) < 0.45 || this.t > 6) this.want = 'lie';
     if (Math.sin(this.t * 0.45) > 0.35) this.body.look = this.eyed.set(c.x, c.y - 0.3, c.z);
-  }
-  roll(dt) { // on his back in the good grass, all legs in the air
-    const b = this.body;
-    if (!this.part) { this.part = 1; this.around(3, 6, 0.7); b.side = R() < 0.5 ? 1 : -1; }
-    if (this.part === 1 && (this.go(this.goal.x, this.goal.z, 1.4, 0.4) < 0.45 || this.t > 5)) { this.part = 2; this.t = 0; this.long = 7.5; }
-    if (this.part === 2) { this.want = this.t < this.long - 1.6 ? 'belly' : 'stand'; if (b.pose === 'belly') { b.wiggle = 0.9; b.wag = 0.9; if (R() < dt * 0.35) this.utter('grunt'); } }
-    if (this.t > this.long - 0.05 && this.part === 2) this.begin('shake', 1.6);
   }
   shake(dt) {
     const b = this.body; if (!this.part && this.t > 0.15) { this.part = 1; this.say('flap'); this.sound.play('jingle', { at: this.place }); }
@@ -387,11 +393,11 @@ export class Dog {
       const q = this.place, sx = Math.sin(this.body.yaw), sz = Math.cos(this.body.yaw);
       this.path.around(q.x, q.z, 2);
       for (const a of [-0.27 * this.reach, 0, 0.27 * this.reach]) {
-        const out = (cx, cz, r) => { const x = q.x + sx * a - cx, z = q.z + sz * a - cz, l = Math.hypot(x, z); if (l < r && l > 1e-4) { const k = Math.min(r - l, 2.4 * dt) / l; q.x += x * k; q.z += z * k; } };
+        const out = (cx, cz, r) => { const x = q.x + sx * a - cx, z = q.z + sz * a - cz, l = Math.hypot(x, z); if (l < r && l > 1e-4) this.crowd(x / l, z / l, r - l); };
         for (const o of this.path.trunks) out(o.x, o.z, o.r + this.half);
         for (const o of this.path.close) {
           const x = q.x + sx * a, z = q.z + sz * a, ex = o.hx - Math.abs(x - o.x), ez = o.hz - Math.abs(z - o.z);
-          if (ex > 0 && ez > 0) { if (ex < ez) q.x += Math.sign(x - o.x) * Math.min(ex + this.half, 2.4 * dt); else q.z += Math.sign(z - o.z) * Math.min(ez + this.half, 2.4 * dt); }
+          if (ex > 0 && ez > 0) { if (ex < ez) this.crowd(Math.sign(x - o.x), 0, ex + this.half); else this.crowd(0, Math.sign(z - o.z), ez + this.half); }
           else out(clamp(x, o.x - o.hx, o.x + o.hx), clamp(z, o.z - o.hz, o.z + o.hz), this.half);
         }
       }

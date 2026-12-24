@@ -29,6 +29,8 @@ import { Hand } from './game/hand.js';
 import { Skin } from './horse/skin.js';
 import { loadCuervo } from './dog/load.js';
 import { Cuervo } from './dog/cuervo.js';
+import { Play } from './dog/play.js';
+import { Down } from './physics/down.js';
 import { Boozy, loadBoozy } from './dog/boozy.js';
 import { Walker, dogCircles } from './game/walker.js';
 
@@ -52,8 +54,12 @@ const HORSE = { low: { shells: 3, strands: 0.6, coatHairs: touch ? 40000 : 70000
 const DOG = { low: { shells: 2, hairs: touch ? 18000 : 30000, light: true }, medium: { shells: 3, hairs: 80000 }, high: { shells: 4, hairs: 160000 } }[tier];
 const SILK = { low: { hairs: touch ? 9000 : 15000, locks: touch ? 2600 : 3600 }, medium: { hairs: 40000, locks: 6000 }, high: { hairs: 70000, locks: 9000 } }[tier]; // his hair is long, so locks do most of the covering
 const SHARP = { low: touch ? 1.3 : 1.5, medium: 1.5, high: 2 }[tier];
-let ratio = ask.has('dpr') ? +ask.get('dpr') : Math.min(devicePixelRatio, SHARP);
-const topRatio = ratio;
+let sharp = saved('sharp') === 'full', frames = ['30', '60', 'most'].includes(saved('frames')) ? saved('frames') : 'auto'; // what she asked for in the settings
+const sharpest = () => (sharp ? Math.min(devicePixelRatio, 3) : Math.min(devicePixelRatio, SHARP));
+let ratio = ask.has('dpr') ? +ask.get('dpr') : sharpest();
+let topRatio = ratio;
+/** The most pictures a second he is drawn; 0: as many as the screen shows. Left to itself, a phone stops at 60 to stay cool. */
+const most = () => ({ 30: 30, 60: 60, most: 0, auto: touch ? 60 : 0 })[frames];
 renderer.setPixelRatio(ratio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.AgXToneMapping;
@@ -96,7 +102,7 @@ stride.under = (a) => stride.leap.under(a); // how much air there is below him, 
 stride.leap.hurdle = () => path.rail(stride.place.x, stride.place.z, stride.yaw);
 onShift((dx, dz) => { stride.shift(dx, dz); horse.sim.origin.x += dx; horse.sim.origin.z += dz; });
 const input = new Input(renderer.domElement, $('stick')), eye = new Eye(camera, ground), lesson = new Lesson(input);
-eye.blocked = (x, z, h, far) => path.clear(x, z, h, far);
+eye.blocked = (x, z, h, far) => path.clear(x, z, h, far); eye.solid = barn.solid;
 onShift((dx, dz) => eye.shift(dx, dz));
 sound.load();
 sound.self = stride.place;
@@ -135,6 +141,10 @@ const beasts = [sparky, ...pack.map((a) => {
   const c = [], circles = () => dogCircles(a.dog, c);
   return { skin: a.dog === dog ? hand.skin : new Skin(a.pup.coat, a.pup.index), dog: a.dog, eyes: eyesOf(a.pup.coat.skeleton, a.pup.eyes.map((e) => ['head', e.c, 0.014 * a.pup.scale])), circles, speed: () => a.dog.speed, place: () => a.dog.place, open: () => a.dog.speed < 0.5 && (walker.on ? walker.gap(circles()) < 2.2 : stride.speed < 0.3 && camera.position.distanceTo(a.dog.place) < 6.5) };
 })];
+dog.beast = sparky.skin; // what he lays his paw on
+const play = new Play({ scene, ground, big: dog, small: boozy, horse: stride, clear: (x, z) => { path.around(x, z, 3); return path.open(x, z, 0.5) && path.clear(x, z, 0, 0.8) > 0.7 && path.clear(x, z, Math.PI, 0.8) > 0.7; } });
+play.drop(0, 9, 2, 8); // somewhere in the yard
+const down = new Down({ ground, boxes: barn.blockers, trees, dogs: pack.map((a) => a.dog), mass: [30, 30] }); // Boozy too is worked out at the size he was modeled
 brush.animals = beasts; brush.animal = sparky;
 const brushingHim = () => brush.held && brush.animal === sparky;
 const stickZone = (e) => walker.on && e.pointerType === 'touch' && e.clientX < innerWidth * 0.5 && e.clientY > innerHeight * 0.55; // that thumb walks
@@ -180,7 +190,9 @@ function fit() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  wiped = true; // the window's new size empties the canvas: draw again at once
 }
+let wiped = false;
 addEventListener('resize', fit);
 fit();
 
@@ -217,6 +229,7 @@ function go() {
     const had = saved(`first-${a.name}`), ways = a.dog.firsts().filter((w) => w !== had), way = ways[Math.floor(Math.random() * ways.length)];
     saved(`first-${a.name}`, way); a.dog.begin(way, a.dog.lasts()[way] ?? 7 + Math.random() * 4);
   }
+  setTimeout(() => down.load(), 3000); // the first seconds of the ride are for the ride
   quiet = 0;
   setTimeout(() => { if (!brush.held && !walker.on) lesson.start(!saved('rode')); }, 350);
 }
@@ -277,10 +290,10 @@ function leap() {
 function leaping(dt) {
   if (eager > 0) {
     eager -= dt;
-    const going = input.size > 0 || stride.speed > 0.5;
+    const going = !aft && (input.size > 0 || stride.speed > 0.5);
     if (going ? stride.leap.jump() : stride.bow.a < 0.25 && stride.leap.rear()) eager = 0;
   }
-  const word = input.size > 0 || stride.speed > 0.5 ? 'Jump' : 'Rear up', label = $('leap').lastElementChild;
+  const word = !aft && (input.size > 0 || stride.speed > 0.5) ? 'Jump' : 'Rear up', label = $('leap').lastElementChild;
   if (label.textContent !== word) label.textContent = word;
 }
 stride.leap.onUp = (what, how) => {
@@ -401,7 +414,10 @@ function picks() {
   pick('pick-hour', Object.keys(HOURS).map((k) => [k, k]), hour, (h) => { hour = h; saved('hour', h); sky.setHour(HOURS[h]); picks(); });
   pick('pick-quality', [['auto', 'Automatic'], ['low', 'Light'], ['medium', 'Fine'], ['high', 'Finest']], TIERS.includes(chosen) ? chosen : 'auto', (v) => { saved('quality', v === 'auto' ? null : v); saved('fits', null); location.reload(); });
   const name = { low: 'Light', medium: 'Fine', high: 'Finest' }[tier];
-  $('tier').textContent = `${TIERS.includes(chosen) ? `You picked ${name}.` : `Automatic uses ${name} on this device.`}${touch ? ' Fine and Finest look better, but warm the phone and use more battery.' : ''}`;
+  $('tier').textContent = `${TIERS.includes(chosen) ? `You picked ${name}.` : `Automatic uses ${name} on this device.`}${touch ? ' Fine and Finest look better, but warm the device and use more battery.' : ''}`;
+  pick('pick-frames', [['auto', 'Automatic'], ['30', '30'], ['60', '60'], ['most', 'Highest']], frames, (v) => { frames = v; saved('frames', v === 'auto' ? null : v); picks(); });
+  $('pace').textContent = `${touch ? 'Automatic stops at 60 to stay cool.' : 'Automatic goes as high as your screen does.'} 30 saves the most battery.`;
+  pick('pick-sharp', [['auto', 'Automatic'], ['full', 'Full']], sharp ? 'full' : 'auto', (v) => { sharp = v === 'full'; saved('sharp', sharp ? v : null); ratio = topRatio = sharpest(); picks(); });
 }
 picks();
 $('view-button').onclick = nextView;
@@ -476,7 +492,7 @@ for (const a of pack) {
     tag();
     if (what === 'here') { if (!saved('rubbed')) { saved('rubbed', '1'); note(input.using === 'touch' ? 'Rub him with your finger' : input.using === 'pad' ? 'Hold A and move the right stick to rub him' : 'Hold the button and rub him', 4600); } }
     else if (what === 'gone') { if (petting.dog === a.dog) hand.lift(); }
-    else if (what === 'bark' && stride.speed < 0.3 && !brushingHim() && !will.on && a.dog.far < 14) Object.assign(idle, { look: clamp(near(Math.atan2(a.dog.place.x - stride.place.x, a.dog.place.z - stride.place.z) - stride.yaw) * 0.8, -1, 1), lookFor: 1.8 });
+    else if ((what === 'bark' || what === 'knock') && stride.speed < 0.3 && !brushingHim() && !will.on && a.dog.far < 14) Object.assign(idle, { look: clamp(near(Math.atan2(a.dog.place.x - stride.place.x, a.dog.place.z - stride.place.z) - stride.yaw) * 0.8, -1, 1), lookFor: 1.8 });
   };
 }
 root.classList.toggle('pack', $('calls').childElementCount > 1);
@@ -542,13 +558,12 @@ input.onTap = (x, y) => { // a tap on him is a pat
 };
 
 // ------------------------------------------------------------------ every frame
-let clock = 0, about = null, wade = 0;
-/** The reins: left is his left and right is his right, whichever way the eye happens to look. Pulled back, he turns round and goes the other way. */
+let clock = 0, aft = false, wade = 0; // aft: he is asked to go backward
+/** The reins: left is his left and right is his right, whichever way the eye happens to look. Pulled straight back, he steps backward, and his rump goes to the side that is asked for. */
 function rein(x, y) {
   const lean = Math.atan2(x, y);
-  if (Math.abs(lean) > (about === null ? 2.3 : 1.9)) return (about ??= stride.yaw - (x < 0 ? -1 : 1) * (Math.PI - 0.1));
-  about = null;
-  return stride.yaw - lean * 0.34;
+  aft = Math.abs(lean) > (aft ? 1.9 : 2.1);
+  return aft ? stride.yaw + (Math.PI - Math.abs(lean)) * Math.sign(lean) * 0.45 : stride.yaw - lean * 0.34;
 }
 function step(dt) {
   clock += dt;
@@ -569,7 +584,8 @@ function step(dt) {
     speed = pace(input.size);
     course = rein(input.x, input.y);
     speed = Math.max(speed * (1 - 0.62 * smooth((Math.min(Math.abs(Math.atan2(input.x, input.y)), 2) * 0.67 - 0.5) / 1.6)), 0.9); // no one gallops through a hairpin
-  } else about = null;
+    if (aft) speed = eager > 0 || stride.way > 0 && stride.speed > 0.1 ? 0 : 0.55 + 0.4 * input.size; // first he stops
+  } else aft = false;
   if (opening.go) {
     will.live(dt);
     const his = own(dt), stand = grooming(dt);
@@ -591,14 +607,17 @@ function step(dt) {
     if (stride.speed > 2.2) dust.splash(spot, stride.place.y + deep, stride.speed * 0.9, { x: sin, z: cos });
   }
   path.bold = !walker.on && !will.on;
-  [speed, course] = path.guide(stride, speed, course);
-  speed = stride.leap.pace(speed);
+  if (aft && !walker.on && opening.go) { [speed, course] = path.behind(stride, speed, course); speed = -speed; }
+  else { [speed, course] = path.guide(stride, speed, course); speed = stride.leap.pace(speed); }
   leaping(dt);
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
   barn.fence.update(dt, stride);
-  for (const a of pack) { a.dog.update(dt); a.pup.sway?.update(dt, a.dog.place, a.dog.body.yaw, a.pup.scale, horse.sim.wind); }
+  play.update(dt);
+  for (const a of pack) a.dog.update(dt);
+  down.update(dt);
+  for (const a of pack) { a.pup.sway?.update(dt, a.dog.place, a.dog.body.yaw, a.pup.scale, horse.sim.wind); }
   share.time.value = clock;
   const p = stride.place, breeze = 0.95 + 0.35 * Math.sin(clock * 0.31) + 0.2 * Math.sin(clock * 0.83 + 1);
   share.gust.value = breeze;
@@ -668,23 +687,31 @@ function frame(dt) {
   sound.update(dt, { pond: near1?.pond ? clamp(1 - (near1.far - near1.pond.r) / 45, 0, 1) : 0, speed: paused ? 0 : stride.speed, effort: clamp((stride.speed - 2) / 10, 0, 1), gust: share.gust.value, woods: woods(wx, wz), indoors: Math.abs(wx) < 6.5 && wz < 0 && wz > -20 ? 1 : 0, gait: paused ? 'stand' : stride.gait });
 }
 /** Keeps the picture smooth: sharpness gives way first, and a device that still struggles starts lighter next time. */
-const pulse = { sum: 0, n: 0, slow: 0 };
+const pulse = { sum: 0, n: 0, slow: 0, calm: 0, wait: 6, rose: false };
 function balance(ms) {
-  if (ask.has('dpr') || paused || $('menu').open || document.hidden || ms > 250) return;
+  if (ask.has('dpr') || sharp || paused || $('menu').open || document.hidden || ms > 250) return;
   pulse.sum += ms;
   if (++pulse.n < 45) return;
-  const mean = pulse.sum / pulse.n, floor = Math.max(0.62, topRatio * 0.5);
+  const goal = Math.max(1000 / 60, most() ? 1000 / most() : 0), mean = pulse.sum / pulse.n, floor = Math.max(0.62, topRatio * 0.5);
   pulse.sum = pulse.n = 0;
-  if (mean > 21 && ratio > floor) ratio = Math.max(floor, ratio * clamp(17 / mean, 0.75, 0.93));
-  else if (mean < 17.2 && ratio < topRatio && ++pulse.calm > 6) { ratio = Math.min(topRatio, ratio * 1.06); pulse.calm = 0; }
-  else { if (mean > 34 && ratio <= floor && ++pulse.slow > 5 && tier !== 'low' && !TIERS.includes(chosen)) { saved('fits', TIERS[TIERS.indexOf(tier) - 1]); pulse.slow = -1e9; } return; }
-  renderer.setPixelRatio(ratio);
+  if (mean > goal * 1.26 && ratio > floor) {
+    ratio = Math.max(floor, ratio * clamp(goal / mean, 0.75, 0.93));
+    if (pulse.rose) pulse.wait = Math.min(200, pulse.wait * 2); // that was one step too sharp, so the next try comes later
+    pulse.calm = 0; pulse.rose = false;
+  }
+  else if (mean < goal * 1.032 && ratio < topRatio && ++pulse.calm > pulse.wait) { ratio = Math.min(topRatio, ratio * 1.06); pulse.calm = 0; pulse.rose = true; }
+  else { if (mean > Math.max(34, goal * 1.26) && ratio <= floor && ++pulse.slow > 5 && tier !== 'low' && !TIERS.includes(chosen)) { saved('fits', TIERS[TIERS.indexOf(tier) - 1]); pulse.slow = -1e9; } }
 }
-pulse.calm = 0;
+/** A new size wipes the canvas, so it is only ever set right before a picture is drawn; after one, that picture would show as a black flash. */
+function resize() {
+  const fresh = renderer.getPixelRatio() !== ratio;
+  if (fresh) renderer.setPixelRatio(ratio);
+  return fresh;
+}
 
-window.sparky = { birds, THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { play, down, birds, THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
-let last = performance.now(), shown = 0;
+let last = performance.now(), shown = 0, due = 0;
 // one full round behind the loading page, so nothing is built while she watches
 stride.update(1 / 60, 0);
 for (let i = 0; i < 40; i++) horse.sim.update(1 / 60);
@@ -698,9 +725,11 @@ function rehearse(on) {
 }
 renderer.setAnimationLoop(async () => {
   const now = performance.now(), ms = now - last;
-  // a phone draws 60 pictures a second at most, even on a 120 Hz screen, and hardly any behind the open settings: that keeps it cool
-  if (touch && ms < ($('menu').open ? 90 : 10.5) && shown > 8) return;
-  last = now;
+  // no more pictures than were asked for, and on a phone hardly any behind the open settings: that keeps it cool
+  const cap = touch && $('menu').open ? 11 : most();
+  if (cap && shown > 8 && !wiped) { if (now < due - 2) return; due = Math.max(due + 1000 / cap, now); }
+  last = now; wiped = false;
+  resize();
   if (!still) frame(shown < 8 ? 1 / 240 : Math.min(ms / 1000, 0.05));
   if (shown < 6) rehearse(true); else if (shown === 6) rehearse(false);
   draw();

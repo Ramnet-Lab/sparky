@@ -383,6 +383,7 @@ function inside(wood, iron, straw) {
       if (k) stallWall(wood, iron, 'x', -4 * k, sx < 0 ? -6.46 : 2.1, sx < 0 ? -2.1 : 6.46, 1.45);
       if (k === 0 && sx < 0) continue;
       const mid = -4 * k - 2;
+      if (k === 0) { ownStall(wood, iron, dark); continue; }
       stallWall(wood, iron, 'z', sx * 2, z1, mid - 0.64, 1.35);
       stallWall(wood, iron, 'z', sx * 2, mid + 0.64, z0, 1.35);
       for (const s of [-1, 1]) board(wood, sx * 1.95, 0, mid + s * 0.62, sx * 2.06, 2.3, mid + s * 0.72, 1, dark);
@@ -414,13 +415,25 @@ function inside(wood, iron, straw) {
     }
     tube(straw, pts, 0.011, 5, { tint: [0.95, 0.68, 0.38], vScale: 3 });
   };
-  coil(1.86, 1.75, -4, -1);
   coil(-1.86, 1.7, -8, 1);
   coil(1.86, 1.7, -0.14, -1);
 
-  bucket(iron, 1.68, 0, -0.75, [0.75, 0.78, 0.8]);
+  bucket(iron, 6.2, 0, -0.5, [0.75, 0.78, 0.8]); // water, in the corner of his stall
   bucket(iron, -1.66, 0, -4.35, [0.62, 0.64, 0.66]);
   bucket(iron, 1.7, 0, -8.4, [0.55, 0.3, 0.2]);
+}
+
+/** The first stall on the right is his: a wide doorway, and its door swung back flat against the next stall. */
+function ownStall(wood, iron, dark) {
+  const a = -2.95, b = -1.05;
+  stallWall(wood, iron, 'z', 2, -3.9, a, 1.35);
+  stallWall(wood, iron, 'z', 2, b, -0.1, 1.35);
+  for (const z of [a, b]) board(wood, 1.95, 0, z - 0.06, 2.06, 2.42, z + 0.06, 1, dark);
+  const from = -4.82, to = -2.98, n = 8, w = (to - from) / n;
+  for (let j = 0; j < n; j++) board(wood, 1.84, 0.1, from + j * w, 1.875, 1.38 + rnd(-0.01, 0.01), from + (j + 1) * w - 0.008, 1, { paint: RED, amount: 0.55 });
+  for (const y of [0.2, 1.18]) board(wood, 1.805, y, from + 0.02, 1.84, y + 0.14, to - 0.02, 2, { paint: WHITE, amount: 0.65 });
+  beam(wood, V(1.82, 0.34, from + 0.1), V(1.82, 1.18, to - 0.1), 0.03, 0.12, { paint: WHITE, amount: 0.65 });
+  for (const y of [0.27, 1.25]) board(iron, 1.79, y - 0.022, to - 0.5, 1.806, y + 0.022, to + 0.03, 2, { tint: BARS });
 }
 
 function bucket(iron, x, y, z, tint) {
@@ -745,6 +758,7 @@ export async function makeBarn({ quality = 'medium' } = {}) {
   }
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const k = j * (NX + 1) + i; floor.quad(ids[k], ids[k + NX + 1], ids[k + NX + 2], ids[k + 1]); }
   litter(straw, 2600 * lot, () => [rnd(-1.95, 1.95), 0.012, -(rnd(0, 1) ** 1.4) * 19]);
+  litter(straw, 2400 * lot, () => [rnd(2.15, 6.4), 0.012 + rnd(0, 0.03), -rnd(0.15, 3.85)]); // fresh straw in his own stall
   litter(straw, 700 * lot, () => [(rnd() < 0.5 ? -1 : 1) * rnd(1.5, 1.95), 0.014, -rnd(0, 19)]);
   litter(straw, 900 * lot, () => [-rnd(2.2, 5.2), 0.012, -rnd(0.1, 3.8)]);
   litter(straw, 450 * lot, () => [rnd(-2.2, 2.2) * rnd(0.4, 1), 0.004, rnd(0, 1) ** 2 * 2.4]);
@@ -785,10 +799,11 @@ export async function makeBarn({ quality = 'medium' } = {}) {
     box(-6.55, -1.86, -0.16, 0.07), box(1.86, 6.55, -0.16, 0.07), // front
     box(-6.55, 6.55, -20.05, -19.93), // back
     box(-6.56, -6.44, -20, 0), box(6.44, 6.56, -20, 0), // sides
-    box(1.9, 6.5, -20, -0.1), box(-6.5, -1.9, -20, -4), // stalls
+    box(1.9, 6.5, -20, -3.94), box(-6.5, -1.9, -20, -4), // stalls
+    box(1.78, 1.9, -4.85, -2.95), box(1.9, 2.1, -3.94, -2.95), box(1.9, 2.1, -1.05, -0.1), box(5.95, 6.45, -0.75, -0.25), // his own, with its door open, and the bucket in it
     box(-6.5, -2.9, -3.6, -0.1), // feed bay
     box(-3.85, -2.75, -1.1, -0.4), box(-3.85, -3.15, -3.45, -2.35),
-    box(1.5, 1.86, -0.93, -0.57), box(-1.84, -1.48, -4.53, -4.17), box(1.52, 1.88, -8.58, -8.22),
+    box(-1.84, -1.48, -4.53, -4.17), box(1.52, 1.88, -8.58, -8.22),
   );
   const shut = [box(-2, 0, 0.06, 0.18), box(0, 2, 0.06, 0.18)];
   blockers.push(...shut);
@@ -806,5 +821,16 @@ export async function makeBarn({ quality = 'medium' } = {}) {
   group.position.set(-origin.x, 0, -origin.z);
   onShift((dx, dz) => { group.position.x += dx; group.position.z += dz; });
 
-  return { group, doors: { set }, blockers, lamp, fence: fences };
+  /** Is a point of the scene inside the roof, the loft over the stalls, the wall over the doors, or up among the beams of the aisle? */
+  const solid = (sx, y, sz) => {
+    const x = Math.abs(sx + origin.x), z = sz + origin.z;
+    if (x > 7.1 || z > 0.75 || z < -20.7) return false;
+    const roof = roofY(Math.min(x, EAVE_X));
+    if (y > roof + 0.4) return false;
+    if (z > 0.25 || z < -20.2 || x > 6.7) return y > roof - 0.35; // the eaves
+    if (z > -0.35 || z < -19.8) return y > 3.4; // the wall over the doors
+    return x > 1.75 ? y > 2.72 : y > 3.95 - Math.max(0, x - 1);
+  };
+
+  return { group, doors: { set }, blockers, lamp, fence: fences, solid };
 }

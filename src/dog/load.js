@@ -26,7 +26,7 @@ function cuervoTags(add, metal) {
 const asPainted = (c) => c;
 /** A coat: the materials that are this animal's own. This one shows the paint as it is. */
 export const COAT = { skin: (maps, how) => makeCoat(maps, { tint: asPainted, ...how }), eye: makeEye, rest: makeRest };
-const CUERVO_COAT = { skin: makeCoat, eye: makeEye, rest: makeRest };
+const CUERVO_COAT = { skin: makeCoat, eye: (e) => makeEye(e, { iris: 1.12, up: 0.19, hue: [0.066, 0.022, 0.008] }), rest: makeRest };
 /** A short even coat for an animal that does not bring its own: none on the nose and the soles, short on the face and ears. */
 export const SHORT = {
   make: (maps, how) => makeHairs(maps, { tint: asPainted, ...how }),
@@ -39,7 +39,7 @@ export const SHORT = {
 const CUERVO_HAIR = {
   make: makeHairs,
   length({ x, y, z }, r, { eyes }) {
-    const ear = y > 0.862 && Math.abs(x) > 0.046, face = z > 0.36 && y > 0.68, bare = (z > 0.468 && y > 0.763) || y < 0.012 || eyes.some((e) => Math.hypot(x - e.c[0], y - e.c[1], z - e.c[2]) < 0.021);
+    const ear = y > 0.862 && Math.abs(x) > 0.046, face = z > 0.36 && y > 0.68, bare = (z > 0.468 && y > 0.763) || y < 0.012 || eyes.some((e) => Math.hypot(x - e.c[0], y - e.c[1], z - e.c[2]) < 0.025);
     return bare ? 0 : (ear ? 0.0018 : face ? 0.0038 : 0.0082 - 0.0038 * Math.min(1, Math.max(0, (0.22 - y) / 0.15))) * (0.7 + 0.6 * r);
   },
 };
@@ -94,4 +94,4 @@ export async function loadPet(name, { shells = 4, hairs = 0, light = false, coat
   return { root, rig, bones, meshes, coat, fur, eyes, index, collar, sway, scale, name };
 }
 
-export const loadCuervo = (how = {}) => loadPet('cuervo', { coat: CUERVO_COAT, hair: CUERVO_HAIR, neck: { long: 0.548, color: [0.012, 0.150, 0.082] }, tags: cuervoTags, ...how });
+export const loadCuervo = (how = {}) => loadPet('cuervo', { coat: CUERVO_COAT, hair: CUERVO_HAIR, neck: { long: 0.556, wide: 0.0125, thick: 0.0046, color: [0.012, 0.150, 0.082] }, tags: cuervoTags, ...how });

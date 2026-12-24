@@ -13,9 +13,9 @@ const a = V(), b = V(), c = V(), d = V(), q = new THREE.Quaternion(), m = new TH
 export async function loadCollar(name, how) { return new Collar(new Float32Array(await (await fetch(at(`models/${name}_neck.bin`))).arrayBuffer()), how); }
 
 export class Collar {
-  /** long: the loop in meters. wide: half the strap. lift: how deep the fur is under it. tags(add): what hangs from it. */
-  constructor(neck, { long, wide = 0.0105, lift = 0.0035, color, tags, bob = 0.03 }) {
-    Object.assign(this, { neck, long, wide, lift, bob }); this.rings = neck.length / WIDE / AROUND;
+  /** long: the loop in meters. wide: half the strap. lift: how deep the fur is under it. thick: the strap itself. tags(add): what hangs from it. */
+  constructor(neck, { long, wide = 0.0105, lift = 0.0035, thick = 0.0029, color, tags, bob = 0.03 }) {
+    Object.assign(this, { neck, long, wide, lift, thick, bob }); this.rings = neck.length / WIDE / AROUND;
     this.skin = new Float32Array(this.rings * AROUND * 3); this.mid = Array.from({ length: this.rings }, V); this.girth = new Float32Array(this.rings);
     this.at = 2; this.v = 0; this.line = Array.from({ length: AROUND }, V); this.out = Array.from({ length: AROUND }, V); this.along = Array.from({ length: AROUND }, V); this.sag = 0;
     this.group = new THREE.Group();
@@ -75,7 +75,18 @@ export class Collar {
       const hang = Math.min(1, Math.max(0, rise - Math.max(L, H)) / 0.004), up = Math.max(0, (L + H) / 2 - rise); p.addScaledVector(o, up);
       along[j].copy(c).multiplyScalar(this.wide * 2).addScaledVector(o, (H - L) * (1 - hang)).normalize();
     }
-    this.strap(); this.hang(dt, body, i, f);
+    this.stiff(); this.strap(); this.hang(dt, body, i, f);
+  }
+
+  /** A strap this thick does not follow every fold: it spans the hollows and rests on what stands out. */
+  stiff() {
+    const { line, out, along } = this, n = AROUND, was = (this._r ??= new Float32Array(n)), r = (this._s ??= new Float32Array(n)); was.fill(0); r.fill(0);
+    for (let pass = 0; pass < 10; pass++) {
+      for (let j = 0; j < n; j++) was[j] = Math.max(0, a.copy(line[(j + 1) % n]).addScaledVector(out[(j + 1) % n], r[(j + 1) % n]).add(b.copy(line[(j + n - 1) % n]).addScaledVector(out[(j + n - 1) % n], r[(j + n - 1) % n])).multiplyScalar(0.5).sub(line[j]).dot(out[j]) - 0.0004);
+      for (let j = 0; j < n; j++) r[j] = Math.min(0.006, was[j]);
+      for (let j = 0, first = d.copy(along[0]), last = b.copy(along[n - 1]); j < n; j++) { const mine = c.copy(along[j]), next = j < n - 1 ? along[j + 1] : first; along[j].multiplyScalar(2).add(last).add(next).normalize(); last.copy(mine); }
+    }
+    for (let j = 0; j < n; j++) line[j].addScaledVector(out[j], r[j]);
   }
 
   /** The way round, across and out of the strap at a part of its length. */
@@ -88,14 +99,14 @@ export class Collar {
     const { line, along, geometry: g, wide } = this, P = g.attributes.position, N = g.attributes.normal, n = EDGE.length;
     for (let i = 0; i <= AROUND; i++) {
       const j = i % AROUND, t = a.copy(line[(j + 1) % AROUND]).sub(line[(j + AROUND - 1) % AROUND]).normalize(), y = b.copy(along[j]); y.addScaledVector(t, -y.dot(t)).normalize(); const z = c.crossVectors(t, y);
-      for (let k = 0; k <= n; k++) { const [s, h] = EDGE[k % n], v = i * (n + 1) + k, e = k % n === 5 ? -1 : Math.abs(s) > 0.97 ? 0.2 : 1; P.setXYZ(v, line[j].x + y.x * s * wide + z.x * h, line[j].y + y.y * s * wide + z.y * h, line[j].z + y.z * s * wide + z.z * h); const r = Math.abs(s) > 0.9 ? Math.sign(s) * 0.7 : 0; d.set(0, 0, 0).addScaledVector(z, e).addScaledVector(y, r).normalize(); N.setXYZ(v, d.x, d.y, d.z); }
+      for (let k = 0; k <= n; k++) { const [s, e0] = EDGE[k % n], h = e0 * this.thick / 0.0029, v = i * (n + 1) + k, e = k % n === 5 ? -1 : Math.abs(s) > 0.97 ? 0.2 : 1; P.setXYZ(v, line[j].x + y.x * s * wide + z.x * h, line[j].y + y.y * s * wide + z.y * h, line[j].z + y.z * s * wide + z.z * h); const r = Math.abs(s) > 0.9 ? Math.sign(s) * 0.7 : 0; d.set(0, 0, 0).addScaledVector(z, e).addScaledVector(y, r).normalize(); N.setXYZ(v, d.x, d.y, d.z); }
     }
     P.needsUpdate = N.needsUpdate = true;
-    this.spot(-0.235, this.buckle.position, this.buckle.quaternion);
+    this.spot(-0.235, this.buckle.position, this.buckle.quaternion); this.buckle.position.addScaledVector(c.set(0, 0, 1).applyQuaternion(this.buckle.quaternion), this.thick - 0.0029);
   }
   /** The tags: a weight on a short link under the strap, which can lie against his throat and not go into it. */
   hang(dt, body, i, f) {
-    const { tag, ball, old, bob, skin } = this, root = body.root, from = this.spot(0, tag.position, q) && a.set(0, -this.wide * 0.9, 0.003).applyQuaternion(q).add(tag.position), pin = (this._pin ??= V()).copy(from), z = (this._z ??= V()).set(0, 0, 1).applyQuaternion(q), rest = (this._rest ??= V()).set(0, 0, 0), y = (this._y ??= V());
+    const { tag, ball, old, bob, skin } = this, root = body.root, from = this.spot(0, tag.position, q) && a.set(0, -this.wide * 0.9, this.thick).applyQuaternion(q).add(tag.position), pin = (this._pin ??= V()).copy(from), z = (this._z ??= V()).set(0, 0, 1).applyQuaternion(q), rest = (this._rest ??= V()).set(0, 0, 0), y = (this._y ??= V());
     tag.position.copy(pin); root.updateMatrix();
     const world = (this._w ??= V()).copy(pin).applyQuaternion(root.quaternion).add(root.position);
     if (this.fresh) { ball.copy(world); ball.y -= bob; old.copy(ball); this.fresh = false; }

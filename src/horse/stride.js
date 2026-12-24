@@ -19,6 +19,7 @@ const LEGS = {
   LF: ['upper_armL', 'forearmL', 'forefootL', 'f_toeL', 'f_hoofL'], RF: ['upper_armR', 'forearmR', 'forefootR', 'f_toeR', 'f_hoofR'],
   LH: ['thighL', 'lower_legL', 'hind_footL', 'r_toeL', 'r_hoofL'], RH: ['thighR', 'lower_legR', 'hind_footR', 'r_toeR', 'r_hoofR'],
 };
+const AFT = { LF: 0, RH: 0.05, RF: 0.5, LH: 0.55 }; // going backward he steps in diagonal pairs, hind foot a moment after
 const PART = (name) => {
   const id = /DEF-(shoulder|upper_arm|forearm|forefoot|f_toe|f_hoof|thigh|lower_leg|hind_foot|r_toe|r_hoof)\.?([LR])/.exec(name);
   return id ? id[2] + (/^(thigh|lower_leg|hind_foot|r_)/.test(id[1]) ? 'H' : 'F') : 'trunk';
@@ -87,7 +88,8 @@ export class Stride {
     this.gait = 'stand';
     this.blend = { stand: 1 }; // how much each gait shapes the legs right now
     this.phase = 0; // where he is in his rhythm; it calls for the next step but never moves a planted hoof
-    this.speed = 0;
+    this.speed = 0; // always counted up from nothing; way says whether it takes him forward (1) or backward (-1)
+    this.way = 1;
     this.drag = 0; // what the water he stands in takes off him, m/s2 for each (m/s)2
     this.velocity = new THREE.Vector3();
     this.facing = new THREE.Quaternion();
@@ -179,13 +181,19 @@ export class Stride {
   put(x, z, yaw) {
     this.place.set(x, this.ground(x, z), z);
     this.leap.done(); this.lift.y = this.lift.v = this.rock.a = this.rock.v = 0;
-    this.yaw = yaw; this.turning = this.speed = 0;
+    this.yaw = yaw; this.turning = this.speed = 0; this.way = 1;
     for (const leg of this.legs) { leg.fresh = leg.down = true; leg.ready = false; leg.yaw = leg.from = leg.was = yaw; }
   }
 
-  /** `wanted`: speed in m/s. `course`: the heading he is asked for (radians), or nothing to hold straight on. */
+  /** `wanted`: speed in m/s, below nothing to back up. `course`: the heading he is asked for (radians), or nothing to hold straight on. */
   update(dt, wanted, course = null) {
     if (!(dt > 0)) return;
+    const way = wanted < 0 ? -1 : 1;
+    if (this.way !== way && (wanted || this.way < 0)) { // he comes to a halt and stands square before he goes the other way
+      if (this.speed === 0 && this.gait === 'stand' && (this.blend.stand ?? 0) > 0.999 && !this.setoff && !this.leap.on && this.legs.every((l) => l.down)) { this.way = way; for (const l of this.legs) l.s = this.along(l); }
+      wanted = 0;
+    }
+    wanted = Math.abs(wanted);
     this.steer(dt, course);
     const parts = Math.max(1, Math.ceil(dt * 110));
     for (let i = 0; i < parts; i++) {
@@ -290,8 +298,8 @@ export class Stride {
     if (this.gait === 'stand' && wanted > 0.15) {
       this.gait = 'walk';
       if (this.blend.stand > 0.9) { // from a halt he leans, then a forefoot leads, the opposite hind follows, then the other two
-        const lead = this.legs.filter((l) => !l.k).sort((l, m) => this.ahead(l) - this.ahead(m))[0], g = this.gaits.walk;
-        this.phase = wrap(g.strike[lead.name] + g.duty[0] - 0.02);
+        const lead = this.legs.filter((l) => !l.k).sort((l, m) => this.way * (this.ahead(l) - this.ahead(m)))[0], g = this.gaits.walk;
+        this.phase = this.way > 0 ? wrap(g.strike[lead.name] + g.duty[0] - 0.02) : wrap(AFT[lead.name] + 0.02);
         this.setoff = { lead, lean: 0 };
         for (const l of this.legs) l.waits = l !== lead; // the others stand until their own turn comes round
       }
@@ -317,16 +325,16 @@ export class Stride {
     this.scale = clamp((Math.max(this.speed, 0.02) / easy) ** 0.8, 0.3, 1.06); // shorter steps when slow, longer when fast
     this.stride = full * this.scale;
     const linger = clamp((easy / Math.max(this.speed, 0.1)) ** 0.45, 0.92, 1.45); // and hooves stay down longer in a slow trot or canter
-    this.phase = wrap(this.phase + (this.speed * dt) / this.stride);
+    this.phase = wrap(this.phase + (this.way * this.speed * dt) / this.stride);
     const go = this.gaits[still ? 'walk' : this.gait];
     for (const leg of this.legs) {
       leg.duty = Math.min(0.68, this.mean((g) => g.duty[leg.k]) * linger);
       leg.sweep = full * leg.duty; // how far the body passes over this hoof in a full step
       leg.front = this.mean((g) => g.front[leg.k]);
-      leg.due = wrap(this.phase - go.strike[leg.name]); // where the rhythm wants this leg
+      leg.due = this.way > 0 ? wrap(this.phase - go.strike[leg.name]) : wrap(leg.duty - this.phase + AFT[leg.name]); // where the rhythm wants this leg
       leg.air = this.speed < 0.3 ? STEP_TIME : Math.min(0.6, ((1 - leg.duty) * this.stride) / this.speed);
       if (leg.due < leg.duty) leg.waits = false;
-      if (leg.down) leg.s = this.passed(leg);
+      if (leg.down) leg.s = this.along(leg);
     }
     // seconds until he would sink below his stride with nothing under him
     const high = Math.max(0, this.lift.y - this.ref.y + 0.02), fall = Math.max(0, (this.lift.v + Math.sqrt(Math.max(0, this.lift.v ** 2 + 2 * GRAVITY * high))) / GRAVITY);
@@ -345,7 +353,7 @@ export class Stride {
       const others = this.legs.filter((l) => l !== leg && l.down), ahead = this.ahead(leg);
       const next = Math.min(...this.legs.filter((l) => !l.down).map(soon), leg.air);
       const safe = others.some((l) => left(l) > 0.03) || fall > next * 0.6; // someone else has him, or he is springing to the next hoof
-      const called = !leg.waits && leg.due > leg.duty + 0.05 && leg.due < 0.92 && leg.s > 0.45 && Math.abs(this.rock.a - this.ref.a) < 0.09 && others.length >= (leg.duty > 0.5 ? 3 : 2);
+      const called = !leg.waits && leg.due > leg.duty + 0.05 && leg.due < 0.92 && leg.s > 0.45 && Math.abs(this.rock.a - this.ref.a) < 0.09 && others.length >= (leg.duty > 0.5 && this.way > 0 ? 3 : 2);
       // walking, he keeps one fore and one hind hoof down
       const twisted = Math.abs(near((leg.yaw - this.yaw) / TURN) * TURN) > 0.16 + 0.05 * leg.k; // turning on the spot, he picks his feet up one by one
       const square = still && this.speed < 0.25 && (Math.abs(ahead - leg.home) > 0.05 || twisted || Math.abs((leg.at.x - this.place.x) * X.x + (leg.at.z - this.place.z) * X.z - leg.wide) > 0.045) && others.length === 3;
@@ -369,6 +377,9 @@ export class Stride {
   /** How far the body has passed over a planted hoof: 0 where it should land, 1 where it should lift. */
   passed(leg) { return leg.front - (this.ahead(leg) - leg.home - BELOW[leg.k]) / (leg.sweep * this.scale); }
 
+  /** How much of its time on the ground a planted hoof has spent: the same, or going backward, the other way about. */
+  along(leg) { const s = this.passed(leg); return this.way > 0 ? s : 1 - s; }
+
   raise(leg) {
     leg.down = false;
     leg.switched = true;
@@ -379,7 +390,7 @@ export class Stride {
 
   /** The balanced stride he aims for at this moment of it: height, nose up, and how fast each changes. */
   wave() {
-    const rate = this.speed / (this.stride || 1), h = 1 / 48;
+    const rate = (this.way * this.speed) / (this.stride || 1), h = 1 / 48;
     let y = 0, vy = 0, ay = 0, n = 0, vn = 0, an = 0;
     for (const [name, k] of Object.entries(this.blend)) {
       if (name === 'stand') continue;
@@ -427,7 +438,7 @@ export class Stride {
     this.speed = Math.max(0, this.speed + clamp((wanted - this.speed) * 2.5, -pull, this.setoff ? Math.min(pull, 0.25) : pull) * dt);
     if (this.drag > 0) this.speed -= Math.min(this.drag * this.speed * this.speed, 6) * dt; // water pushes back with the square of his speed
     if (!wanted && this.speed < 0.03) this.speed = 0;
-    this.velocity.copy(Z).multiplyScalar(this.speed);
+    this.velocity.copy(Z).multiplyScalar(this.way * this.speed);
     this.place.addScaledVector(this.velocity, dt);
   }
 
@@ -463,7 +474,7 @@ export class Stride {
     this.flex();
     this.bearing();
     this.root.updateMatrixWorld(true);
-    for (const leg of this.legs) { if (leg.down) leg.s = leg.leap ? 0.5 : this.passed(leg); this.swing(leg, dt); } // where the body is now, after this step's push
+    for (const leg of this.legs) { if (leg.down) leg.s = leg.leap ? 0.5 : this.along(leg); this.swing(leg, dt); } // where the body is now, after this step's push
     this.settle();
   }
 
@@ -476,10 +487,10 @@ export class Stride {
     this.shape(leg, s, t);
     if (leg.fresh) { this.toe(leg, leg.at); leg.at.y = this.ground(leg.at.x, leg.at.z); leg.fresh = false; }
     if (leg.down) { this.stand(leg); return; }
-    const still = this.blend.stand ?? 0, short = leg.sweep * leg.front * (1 - this.scale) * (1 - still), off = this.rock.a - this.ref.a; // a slower step also lands less far ahead
+    const still = this.blend.stand ?? 0, short = leg.sweep * (this.way > 0 ? leg.front : leg.front - 1) * (1 - this.scale) * (1 - still), off = this.rock.a - this.ref.a; // a slower step also lands less far ahead
     this.balanced(leg, goal);
     const half = (leg.duty * this.stride) / Math.max(this.speed, 0.3) / 2, comes = clamp(this.turning * half, -0.35, 0.35); // where that hip or shoulder will be, midway through the step
-    goal.addScaledVector(X, comes * (leg.home + this.speed * half * 0.5) * smooth(Math.min(1, t)));
+    goal.addScaledVector(X, comes * (leg.home + this.way * this.speed * half * 0.5) * smooth(Math.min(1, t)));
     goal.addScaledVector(Z, -short * smooth(Math.min(1, t))).addScaledVector(leg.gap, 1 - smooth(Math.min(1, t / 0.75)));
     const air = Math.sin(Math.PI * Math.min(1, t)), least = (this.falling && t > 0.4 ? 0 : 0.03) * (1 + still) * air, floor = this.ground(goal.x, goal.z);
     const high = goal.y - this.place.y - ends * smooth(clamp((t - 0.6) / 0.4, 0, 1)) - Math.min(0.7, leg.wait * 1.2);
@@ -496,6 +507,7 @@ export class Stride {
 
   /** Turns a leg's joints to their place in the stride. */
   shape(leg, s, t) {
+    if (this.way < 0) { s = 1 - s; t = Math.max(0, 1 - t); } // backward is the same step the other way about
     leg.parts.forEach((bone, i) => {
       const out = bone.quaternion.set(0, 0, 0, 0);
       for (const [n, k] of Object.entries(this.blend)) {
@@ -529,7 +541,7 @@ export class Stride {
     const T = this.mean((g) => g.T), haste = !leg.down && (this.falling || leg.t > 1.04) ? 2 : 1, pull = clamp(PULL / T, 18, 44) * haste, ease = Math.exp(-pull * dt), P = leg.parts, strong = (STRENGTH / T ** 2) * dt * haste ** 2; // catching himself, he throws the leg down as hard as he can
     const switched = leg.switched && leg.ready;
     if (switched) { // how the part of the stride it now follows was moving a moment ago
-      if (!leg.down && !leg.leap) { leg.gap.set(0, 0, 0); this.aim(leg, leg.s, leg.start); leg.gap.copy(leg.at).sub(goal).addScaledVector(Z, this.speed * leg.up); leg.gap.y = 0; } // how far from the stride's own lift-off spot it left the ground
+      if (!leg.down && !leg.leap) { leg.gap.set(0, 0, 0); this.aim(leg, leg.s, leg.start); leg.gap.copy(leg.at).sub(goal).addScaledVector(Z, this.way * this.speed * leg.up); leg.gap.y = 0; } // how far from the stride's own lift-off spot it left the ground
       this.aim(leg, leg.s - (this.speed * dt) / (leg.sweep * this.scale), leg.t - dt / leg.air);
       P.forEach((bone, i) => leg.aim[i].copy(bone.quaternion));
     }
@@ -607,7 +619,7 @@ export class Stride {
   stand(leg) {
     goal.copy(leg.at);
     goal.y += leg.tip;
-    const roll = ROLL * smooth(clamp((leg.s - 0.55) / 0.3, 0, 1)) * (1 - 0.9 * smooth(clamp((leg.s - 0.86) / 0.14, 0, 1))); // it rolls most in the last third, then the whole leg folds away
+    const s = this.way > 0 ? leg.s : 1 - leg.s, roll = ROLL * smooth(clamp((s - 0.55) / 0.3, 0, 1)) * (1 - 0.9 * smooth(clamp((s - 0.86) / 0.14, 0, 1))); // it rolls most in the last third, then the whole leg folds away
     for (let k = 0; k < 2; k++) {
       const under = this.ground(b.x, b.z) - this.heel(leg, e).y; // the heel meets the ground too, and the hoof tips flat
       if (under > 0.0003) this.spin(leg.chain[4], X, Math.asin(Math.min(0.9, under / leg.length)));
@@ -640,7 +652,7 @@ export class Stride {
       leg.tip = Math.max(0, b.y - floor); // heel first: the toe follows it down
       leg.down = leg.switched = true;
       leg.yaw = leg.was;
-      leg.s = this.passed(leg);
+      leg.s = this.along(leg);
       this.onHoof?.(leg);
     }
   }

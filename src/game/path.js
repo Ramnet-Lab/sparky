@@ -37,6 +37,10 @@ export class Path {
     for (const b of this.close) { // a ray against the box grown by half his width
       if (b.rail && this.reckless) continue;
       const ox = x - b.x, oz = z - b.z;
+      if (Math.abs(ox) < b.hx && Math.abs(oz) < b.hz) { // in the middle of it: the only way is out by the nearest face
+        if ((b.hx - Math.abs(ox) < b.hz - Math.abs(oz) ? sx * Math.sign(ox || 1) : sz * Math.sign(oz || 1)) < 0.2) best = 0;
+        continue;
+      }
       if (Math.abs(ox) < b.hx + HALF && Math.abs(oz) < b.hz + HALF) { // already brushing it (his chest swings in when he turns on the spot): any way that does not bring him nearer is open
         const dx = ox - Math.max(-b.hx, Math.min(b.hx, ox)), dz = oz - Math.max(-b.hz, Math.min(b.hz, oz));
         if (dx * sx + dz * sz < 0) best = 0;
@@ -70,7 +74,7 @@ export class Path {
         deep = Math.max(deep, in_);
         const nx = d > 1e-4 ? x / d : -sx, nz = d > 1e-4 ? z / d : -sz, arm = a * (sz * nx - sx * nz), l = in_ / (1 + (arm * arm) / 0.55);
         p.x += nx * l; p.z += nz * l; stride.yaw += Math.max(-0.03, Math.min(0.03, (arm / 0.55) * l));
-        stop = Math.max(stop, -(nx * sx + nz * sz));
+        stop = Math.max(stop, -(nx * sx + nz * sz) * (stride.way ?? 1));
       };
       for (const t of this.trunks) {
         const a = Math.max(-REAR, Math.min(NOSE, (t.x - p.x) * sx + (t.z - p.z) * sz));
@@ -93,7 +97,7 @@ export class Path {
   /** He has reached a rail `a` meters ahead of his middle. True if it is not in his way: cleared in the air, or gone. */
   meetRail(b, stride, a, x, z) {
     const clear = stride.under?.(a), over = clear !== undefined && clear >= 0.35;
-    if (this.bold && this.crash && !(clear >= 1)) {
+    if (this.bold && this.crash && !(clear >= 1) && stride.way > 0) {
       this.point.x = x; this.point.z = z;
       if (this.crash(b.box, stride, this.point, over ? clear : 0)) return true;
     }
@@ -115,6 +119,49 @@ export class Path {
       if (lo <= hi) best = Math.min(best, (lo + hi) / 2);
     }
     return best;
+  }
+
+  /**
+   * Keeps a small animal out of what is solid. at: his place, moved. was: where he stood free last (null at first). sizes: [along him, how thick] of the round parts he is made of.
+   * He is taken there in short steps, so he cannot jump through a thin door however fast he runs. Returns how hard he was stopped, 0..1.
+   */
+  hold(at, yaw, sizes, was) {
+    const sx = Math.sin(yaw), sz = Math.cos(yaw), tx = at.x - was.x, tz = at.z - was.z, far = Math.hypot(tx, tz), n = far > 3 ? 1 : Math.max(1, Math.ceil(far / 0.1));
+    if (far > 3) { was.x = at.x; was.z = at.z; } // set down somewhere new
+    let x = was.x, z = was.z, stop = 0;
+    for (let i = 0; i < n; i++) {
+      const fx = x, fz = z; let deep = 0;
+      if (far <= 3) { x += tx / n; z += tz / n; }
+      for (let k = 0; k < 5; k++) {
+        deep = 0;
+        const meet = (dx, dz, d, r) => { if (d >= r) return; const l = r - d; deep = Math.max(deep, l); if (d < 1e-5) return; x += dx / d * l; z += dz / d * l; if (far > 1e-5) stop = Math.max(stop, -(dx * tx + dz * tz) / d / far); };
+        for (const [a, r] of sizes) {
+          for (const t of this.trunks) { const dx = x + sx * a - t.x, dz = z + sz * a - t.z; meet(dx, dz, Math.hypot(dx, dz), t.r + r); }
+          for (const b of this.close) {
+            if (b.rail && (b.rail.down || this.reckless)) continue;
+            const px = x + sx * a - b.x, pz = z + sz * a - b.z, ex = b.hx - Math.abs(px), ez = b.hz - Math.abs(pz);
+            if (ex > 0 && ez > 0) { if (ex < ez) x += (px < 0 ? -1 : 1) * (ex + r); else z += (pz < 0 ? -1 : 1) * (ez + r); deep = Math.max(deep, r); continue; }
+            const dx = px - Math.max(-b.hx, Math.min(b.hx, px)), dz = pz - Math.max(-b.hz, Math.min(b.hz, pz)); meet(dx, dz, Math.hypot(dx, dz), r);
+          }
+        }
+        if (deep < 0.002) break;
+      }
+      if (deep > 0.04 && far <= 3) { x = fx; z = fz; stop = 1; break; } // wedged between two: he does not go in
+    }
+    was.x = at.x = x; was.z = at.z = z;
+    return stop;
+  }
+
+  /** Is a spot free of walls and trunks, with `r` to spare? Asks what around() gathered. */
+  open(x, z, r) { return !this.trunks.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r) && !this.close.some((b) => Math.hypot(Math.max(0, Math.abs(x - b.x) - b.hx), Math.max(0, Math.abs(z - b.z) - b.hz)) < r); }
+
+  /** Backing up: he goes no farther than there is room behind him, and lines his rump up with the way out (a stall door, a gap). Returns [speed, course]. */
+  behind(stride, speed, course) {
+    const { x, z } = stride.place, far = REAR + 3, need = REAR + 2.2; this.around(x, z, 6);
+    const back = (h) => this.clear(x, z, h + Math.PI, far);
+    let pick = course ?? stride.yaw, room = back(pick);
+    if (room < need) for (let i = 1, from = pick; i <= 6 && room < need; i++) for (const side of [1, -1]) { const h = from + side * i * 0.12, r = back(h); if (r > room + 0.3) { room = r; pick = h; } }
+    return [Math.min(speed, Math.sqrt(2 * 0.7 * Math.max(0, back(stride.yaw) - REAR - 0.1))), pick];
   }
 
   /** Bends a wish to what is possible. Returns [speed, course]. */

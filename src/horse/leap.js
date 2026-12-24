@@ -87,7 +87,7 @@ export class Leap {
   up(how) {
     const s = this.s, hind = s.legs.filter((l) => l.k);
     this.how = how; this.kind = 'rear'; this.stage = 'up'; this.t = 0; this.side = Math.random() < 0.5 ? 0 : 1;
-    s.gait = 'stand'; s.blend = { stand: 1 }; s.setoff = null; s.speed = 0; s.turning = 0;
+    s.gait = 'stand'; s.blend = { stand: 1 }; s.setoff = null; s.speed = 0; s.turning = 0; s.way = 1;
     this.from = s.com.z - hind.reduce((a, l) => a + s.ahead(l), 0) / 2;
     this.plan = rearPath(how, this.from, s.com.y + s.lift.y, s.com, s.gyration ** 2);
     this.was = this.plan.path[0]; this.y0 = s.com.y;
@@ -96,7 +96,7 @@ export class Leap {
   }
 
   /** Asks him to jump: now, or where the fence ahead wants it. */
-  jump() { if (this.kind || this.s.speed < 0.5) return false; this.kind = 'jump'; this.stage = 'wait'; this.t = 0; return true; }
+  jump() { if (this.kind || this.s.way < 0 || this.s.speed < 0.5) return false; this.kind = 'jump'; this.stage = 'wait'; this.t = 0; return true; }
 
   /** How low he hangs `a` meters ahead of his middle while he is in the air. */
   under(a) {

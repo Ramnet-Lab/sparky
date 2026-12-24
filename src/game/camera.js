@@ -25,6 +25,7 @@ export class Eye {
     this.frame = null; // a picture he asks for: { yaw, world, pitch, far, up, ahead, fov, follow, now }
     this.floor = 0.38; // the eye never sinks closer to the ground than this
     this.blocked = null; // (x, z, heading, far) => open meters
+    this.solid = null; // (x, y, z) => is that inside a roof, a loft or a gable
   }
 
   shift(dx, dz) { this.point.x += dx; this.point.z += dz; this.camera.position.x += dx; this.camera.position.z += dz; if (this.from) { this.from.p.x += dx; this.from.p.z += dz; } }
@@ -84,10 +85,16 @@ export class Eye {
     const lag = lerp(2.4, v.follow === 3 ? 40 : 12, this.slide * this.slide); // he can surge a little ahead of the eye
     this.point.x = damp(this.point.x, at.x, lag, dt); this.point.z = damp(this.point.z, at.z, lag, dt); this.point.y = damp(this.point.y, at.y, lerp(2.4, v.follow === 3 ? 30 : 7, this.slide * this.slide), dt);
     const far = this.far * (v.follow === 3 ? 1 : this.zoom * (tall ? (v.follow === 2 ? 1.75 : f?.world || f?.now === undefined && f ? 1.35 : 1.22) : 1));
-    let open = far;
-    if (this.blocked && far > 1) open = Math.max(Math.min(1.3, far), Math.min(far, this.blocked(this.point.x, this.point.z, this.yaw, far + 0.4) + 0.2));
+    let open = far, over = far; const level = Math.max(0.05, Math.cos(this.pitch)); // looked down on, a wall beside him is not in the way
+    if (this.blocked && far > 1) open = Math.max(Math.min(1.3, far), Math.min(far, (this.blocked(this.point.x, this.point.z, this.yaw, far * level + 0.4) + 0.2) / level));
     this.pull = damp(this.pull, open / Math.max(far, 0.01), open < far * this.pull ? 14 : 2.5, dt);
-    this.place(this.point, this.yaw, this.pitch - (seat ? 0.5 * lean : 0), far * this.pull, this.fov);
+    if (this.solid && far > 1) { // but a roof is never seen through, not for one frame
+      const p = this.point, s = this.pitch, dx = Math.sin(this.yaw) * Math.cos(s), dy = Math.sin(s), dz = Math.cos(this.yaw) * Math.cos(s), step = 0.1;
+      for (let t = step; t <= far * this.pull + step; t += step) if (this.solid(p.x + dx * t, p.y + dy * t, p.z + dz * t)) { over = Math.max(0.1, t - step); break; }
+      this.pull = Math.min(this.pull, over / far);
+    }
+    this.close = damp(this.close ?? 0, over < far ? clamp(1 - over / 4.5, 0, 1) * clamp(this.pitch, 0, 1) : 0, 4, dt); // close above him, the eye opens wider
+    this.place(this.point, this.yaw, this.pitch - (seat ? 0.5 * lean : 0), far * this.pull, this.fov + 26 * this.close);
     this.arrive(dt);
   }
 
