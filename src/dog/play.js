@@ -34,7 +34,7 @@ export class Play {
     for (let i = 0; i < 30; i++) { const h = R() * 6.283, r = lerp(least, most, R()), px = x + Math.sin(h) * r, pz = z + Math.cos(h) * r; if (water(px + origin.x, pz + origin.z) < -0.05 && this.clear(px, pz)) { this.rope.put(px, pz, R() * 6.283); return true; } }
     return false;
   }
-  free(d) { return !d.called && d.doing !== 'game' && d.doing !== 'yield' && d.doing !== 'drink' && d.body.pose !== 'belly'; }
+  free(d) { return !d.called && !d.busy && d.doing !== 'game' && d.doing !== 'yield' && d.doing !== 'drink' && d.body.pose !== 'belly'; }
   get ready() {
     const { big, small, horse } = this, her = big.her;
     return horse.speed < 0.5 && !(her?.on && her.speed > 0.3) && this.free(big) && this.free(small) && flat(big.place, small.place) < 16 && flat(big.place, horse.place) < 18 && big.puff < 0.6 && small.puff < 0.6;

@@ -113,7 +113,7 @@ herd.onHooves = (far, speed, at) => sound.herd?.(far, speed, at);
 const habits = new Habits({ stride, face: horse.face, sound, grass, sip: (x, z) => pools.drop(x, z, 0.35) });
 const will = new Will({ stride, habits, herd, clear: (x, z, h, far) => path.clear(x, z, h, far) });
 const brush = new Brush({ scene, camera, horse, index, button: $('brush'), quality: tier });
-const dog = new Cuervo({ dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
+const dog = new Cuervo({ herd, dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
 const boozy = new Boozy({ dog: bear, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
 const flank = Math.random() < 0.5 ? 1 : -1; // who waits on which side of Sparky
 dog.put(-0.55 * flank, START.z - 3.4 - Math.random() * 0.8, 0); boozy.put(0.6 * flank, START.z - 2.9 - Math.random() * 0.8, 0);

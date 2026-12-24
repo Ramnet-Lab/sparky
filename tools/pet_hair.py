@@ -1,15 +1,29 @@
 """Grows an animal's long coat: locks of hair that leave the skin along the way the coat lies, stay outside the body, and follow the bones they lie over.
-Used by a build script after pet.build: grow(name, length). Writes public/models/<name>_hair.bin, read by src/dog/silk.js.
+Used by a build script after pet.build: grow(name, length), or alone, without Blender: python3 tools/pet_hair.py boozy. Writes public/models/<name>_hair.bin, read by src/dog/silk.js.
 The locks are in random order, so any first part of them is an even, thinner coat for a phone."""
 from pathlib import Path
 
 import numpy as np
-from mathutils import Vector
-from mathutils.kdtree import KDTree
 
 ROOT = Path(__file__).resolve().parent.parent
 POINTS = 6
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def finder(points, names):
+    """The name of the point nearest to each of many places."""
+    try:
+        from scipy.spatial import cKDTree
+        tree = cKDTree(points)
+        return lambda P: names[tree.query(P)[1]]
+    except ImportError:  # Blender's own Python
+        from mathutils import Vector
+        from mathutils.kdtree import KDTree
+        tree = KDTree(len(names))
+        for p, v in zip(points, names):
+            tree.insert(Vector(p), int(v))
+        tree.balance()
+        return lambda P: np.array([tree.find(Vector(p))[1] for p in P])
 
 
 def grow(name, length, count=9000, seed=5, shortest=0.018):
@@ -24,11 +38,7 @@ def grow(name, length, count=9000, seed=5, shortest=0.018):
         np.add.at(nor, tri[:, k], face)
     nor = unit(nor)
     used = np.unique(tri)
-    tree = KDTree(len(used))
-    for v in used:
-        tree.insert(Vector(co[v]), int(v))
-    tree.balance()
-    near = lambda P: np.array([tree.find(Vector(p))[1] for p in P])
+    near = finder(co[used], used)
 
     area = np.linalg.norm(face, axis=1) / 2
     long = length(co[tri].mean(1))
@@ -80,3 +90,14 @@ def grow(name, length, count=9000, seed=5, shortest=0.018):
         f.write(np.round(game(N) * 127).astype("i1").tobytes())
         f.write(b2.astype("u1").tobytes()); f.write(np.round(w2 * 255).astype("u1").tobytes())
     print("HAIR", count, "locks", round(out.stat().st_size / 1e6, 2), "MB, longest", round(float(L.max()), 3))
+
+
+if __name__ == "__main__":
+    import importlib
+    import sys
+    import types
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    for m in ("bpy", "bmesh", "openvdb"):  # the shape files name them, but no shape is made here
+        sys.modules.setdefault(m, types.ModuleType(m))
+    grow(sys.argv[1], importlib.import_module(f"{sys.argv[1]}_coat").locks)

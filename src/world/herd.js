@@ -402,6 +402,7 @@ export class Herd {
     this.onCall = null;
     this.onHooves = null;
     this.sparky = { x: 0, z: 0, yaw: 0 };
+    this.chaser = null; // { place, speed } of anything else running at them, which they take as they would him
     onShift((dx, dz) => { for (const h of this.horses) { h.x += dx; h.z += dz; } this.center.x += dx; this.center.z += dz; this.sparky.x += dx; this.sparky.z += dz; this.write(); });
     for (const h of this.horses) this.pose(h, 'stand', 0);
     this.write();
@@ -645,7 +646,14 @@ export class Herd {
     for (const h of this.horses) near = Math.min(near, Math.hypot(h.x - p.x, h.z - p.z));
     const away = Math.atan2(c.x - p.x, c.z - p.z), state = this.state;
     this.timer -= dt;
-    if (state !== 'flee' && ((near < 42 && v > 2.3) || (near < 75 && v > 7.8))) {
+    const dog = this.chaser;
+    let close = 1e9;
+    if (dog) for (const h of this.horses) close = Math.min(close, Math.hypot(h.x - dog.place.x, h.z - dog.place.z));
+    if (state !== 'flee' && dog && ((close < 42 && dog.speed > 2.3) || (close < 75 && dog.speed > 7.8))) {
+      this.heading = Math.atan2(c.x - dog.place.x, c.z - dog.place.z) + rand(-0.3, 0.3);
+      this.enter('flee', rand(90, 170), rand(...FLEE));
+      this.call();
+    } else if (state !== 'flee' && ((near < 42 && v > 2.3) || (near < 75 && v > 7.8))) {
       this.heading = away + rand(-0.3, 0.3);
       this.enter('flee', rand(150, 300), rand(...FLEE));
       this.call();
@@ -1019,7 +1027,8 @@ export class Herd {
       this.gone += Math.hypot(x - c.x, z - c.z);
       // the leading way bends with what the runners are dodging
       this.heading = turnTo(this.heading + turnTo(Math.atan2(sx, sz) - this.heading) * Math.min(1, 0.6 * dt));
-      if (this.state === 'flee' && far < 90) this.heading = turnTo(this.heading + turnTo(Math.atan2(c.x - p.x, c.z - p.z) - this.heading) * Math.min(1, 0.8 * dt));
+      const by = this.chaser?.place ?? p; // away from whoever is after them
+      if (this.state === 'flee' && (this.chaser || far < 90)) this.heading = turnTo(this.heading + turnTo(Math.atan2(c.x - by.x, c.z - by.z) - this.heading) * Math.min(1, 0.8 * dt));
     } else this.heading = Math.atan2(sx, sz);
     c.x = x; c.z = z;
     if (this.speed > 3 && this.clock > this.hoofAt) { this.hoofAt = this.clock + 1 / 6; this.onHooves?.(far, this.speed, c); }

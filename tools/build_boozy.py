@@ -172,43 +172,15 @@ def flow(co):
     return out
 
 
-def fur(P, mask):
-    """1 is the longest hair he has: the ruff, the chest, the breeches. His face, ears and the fronts of his legs are short."""
-    x, y, z = P.T
-    h = C.head(P)
-    hy, hz = h[:, 1], h[:, 2]
-    long = 0.62 + 0.38 * np.maximum(ss(-0.10, -0.20, y) * ss(0.24, 0.34, z), ss(0.24, 0.34, y) * ss(0.16, 0.24, z))
-    long = np.maximum(long, 0.85 * ss(0.36, 0.28, z) * ss(0.20, 0.25, z))
-    legs = ss(0.235, 0.175, z)
-    behind = np.where(y < 0.1, ss(-0.140, -0.100, y), ss(0.36, 0.42, y) * ss(0.08, 0.13, z))
-    long = long * (1 - legs) + legs * (0.16 + 0.62 * behind * ss(0.05, 0.10, z))
-    face = ss(-0.300, -0.372, hy) * ss(0.722, 0.745, hz)
-    long = long * (1 - face) + face * (0.17 - 0.09 * ss(-0.42, -0.47, hy))
-    crown = ss(0.815, 0.845, hz) * (1 - face)
-    long = long * (1 - 0.45 * crown)
-    return long * (1 - mask["ears"]) + mask["ears"] * 0.30
-
-
 HOW = SimpleNamespace(
     shape=lambda: (CO, TRI), eyes=lambda: S.EYES, eye_r=S.EYE_R, eye_hide=0.0002, keep=keep, thin=0.24, joints=J, mouth=MOUTH, teeth=TEETH,
     tongue=dict(root=up(0, -0.396, 0)[1], length=0.078 * BIG, z=up(0, 0, 0.7525)[2], rise=0.0030, half=0.0118, thick=0.0030, groove=0.0011, groove_w=0.0030),
-    weights=weights, voxel=0.07, flow=flow, paint=C.paint, fur=fur, grain=(1300, 620),
+    weights=weights, voxel=0.07, flow=flow, paint=C.paint, fur=C.fur, grain=(1300, 620),
     size=2048, face=lambda mid: (mid[:, 1] < -0.315) & (mid[:, 2] > 0.60), face_share=0.45, near=17000, skin=4200,
 )
-
-
-def locks(P):
-    """How long his hair hangs, in m of his own size: the ruff, chest and breeches longest, a fringe on his ears, almost none on his face and the fronts of his legs."""
-    hx, hy, hz = C.head(P).T
-    ears = (hz > 0.858) & (np.abs(hx) > 0.036)
-    long = 0.120 * fur(P, dict(ears=0 * hx)) ** 1.25
-    face = ss(-0.300, -0.365, hy) * ss(0.706, 0.728, hz)
-    long = long * (1 - face)
-    # his ears are velvet with a fringe down the back edge, longest where they join his head
-    return np.where(ears, 0.046 * ss(0.900, 0.862, hz) * ss(-0.306, -0.290, hy), long)
 
 
 if __name__ == "__main__":
     if "hair" not in sys.argv:
         pet.build("boozy", HOW)
-    pet_hair.grow("boozy", locks, count=9000)
+    pet_hair.grow("boozy", C.locks, count=9000)

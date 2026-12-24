@@ -52,6 +52,8 @@ export class Dog {
   get here() { return this.called === 2; }
   get coming() { return this.called === 1; }
   get still() { return this.speed < 0.15; }
+  /** Off on something of his own that the usual keeping-by does not cut short. */
+  get busy() { return false; }
 
   put(x, z, yaw) { this.body.put(x, z, yaw); this.speed = this.spin = 0; this.old.x = x; this.old.z = z; }
 
@@ -118,6 +120,7 @@ export class Dog {
       const sx = Math.sin(s.yaw), sz = Math.cos(s.yaw), more = s.speed * 0.32, T = this.path.trunks, d0 = Math.hypot(p.x - s.place.x, p.z - s.place.z);
       if (d0 < reach + 5) for (let i = -1; i <= 1 + Math.min(2, more); i++) { const k = i * 0.85 + (i > 0 ? 0.15 : 0); T.push({ x: s.place.x + sx * k, z: s.place.z + sz * k, r: 0.62 + s.speed * 0.02 }); }
       if (!this.called) { const c = this.camera.position; T.push({ x: c.x, z: c.z, r: 0.7 }); }
+      this.wild?.(T, reach);
       for (const o of Dog.all) if (o !== this && Math.hypot(o.place.x - p.x, o.place.z - p.z) < reach + 2) { const c = dogCircles(o, o.ring); for (let i = 0; i < c.length; i += 3) T.push({ x: c[i], z: c[i + 1], r: c[i + 2] }); }
       const open = (h) => { let far = this.path.clear(p.x, p.z, h, reach); for (let k = 0.7; k < Math.min(far, 3); k += 0.7) if (deep(p.x + Math.sin(h) * k, p.z + Math.cos(h) * k) > (this.called ? 0.38 : 0.26) * this.tall) { far = k - 0.7; break; } return far; };
       const need = Math.min(reach, 1.1 + u * 0.5, 0.4 + Math.hypot(this.goal.x - p.x, this.goal.z - p.z));
@@ -213,18 +216,18 @@ export class Dog {
     this.hear();
     const dx = p.x - s.place.x, dz = p.z - s.place.z, away = Math.hypot(dx, dz);
     // out of sight and left behind: he has been running to catch up the whole while
-    if (away > (this.coming ? 26 : 55)) { v.copy(p); v.y += 0.4; v.project(this.camera); if (v.z > 1 || Math.abs(v.x) > 1.1 || away > 90) this.rejoin(this.coming ? 17 : 30); }
+    if (away > (this.coming ? 26 : 55) && !this.busy) { v.copy(p); v.y += 0.4; v.project(this.camera); if (v.z > 1 || Math.abs(v.x) > 1.1 || away > 90) this.rejoin(this.coming ? 17 : 30); }
     b.look = null; b.wag = 0.25; b.wiggle = lerp(b.wiggle, 0, ease(dt, 5)); b.hark = 0; b.excite = lerp(b.excite, soft(this.speed, 1, 7), ease(dt, 1));
     if (this.called && !(this.here || this.t < 40)) this.free();
-    if (!this.called && (this.t > this.long || this.stuck > 1.6)) this.choose();
-    if (!this.called && s.speed > 0.9 && !['follow', 'scout', 'sniff'].includes(this.doing) && this.t > 0.8) this.begin('follow', 8);
-    if (!this.called && away > 24 && this.doing !== 'follow' && this.doing !== 'scout') this.begin('follow', 7);
+    if (!this.called && !this.busy && (this.t > this.long || this.stuck > 1.6)) this.choose();
+    if (!this.called && !this.busy && s.speed > 0.9 && !['follow', 'scout', 'sniff'].includes(this.doing) && this.t > 0.8) this.begin('follow', 8);
+    if (!this.called && !this.busy && away > 24 && this.doing !== 'follow' && this.doing !== 'scout') this.begin('follow', 7);
     this[this.doing](dt, away);
     this.posture(dt);
     this.steer(dt);
     // wind and heat
     this.puff = clamp(this.puff + (this.speed / this.top) ** 2 * dt * 0.10 - dt * (this.speed < 1 ? 0.018 : 0.006), 0, 1);
-    const pant = b.nose !== null || this.touch > 0 && this.spot === 'chin' ? 0 : clamp(soft(this.puff, 0.10, 0.4) + (this.here ? 0.35 * this.love : 0) + soft(this.speed, 5, 9) * 0.6, 0, 1);
+    const want = this.pants(dt), pant = b.nose !== null || this.touch > 0 && this.spot === 'chin' ? 0 : want;
     b.pant += (pant - b.pant) * ease(dt, 2.2);
     const panting = this.voice ? 0 : b.pant * 0.8; this.puffing = panting / (1 + this.far / 6); // one panting is heard: the nearest, hardest one
     if (Dog.all.every((o) => o === this || o.puffing < this.puffing || o.puffing === this.puffing && Dog.all.indexOf(o) > Dog.all.indexOf(this))) this.sound.pant?.(panting, this.far, this.pan, this.place);
@@ -234,6 +237,9 @@ export class Dog {
     if (Math.hypot(p.x - this.old.x, p.z - this.old.z) > 0.24) { const mx = p.x - this.old.x, mz = p.z - this.old.z, m = Math.hypot(mx, mz); this.press?.(p.x, p.z, 0.24 * this.reach, 0.62, mx / m, mz / m); this.old.x = p.x; this.old.z = p.z; }
     T.print -= dt; if (b.pose !== 'stand' && T.print < 0 && this.still) { T.print = 1.2; this.press?.(p.x, p.z, 0.55 * this.reach, 0.95, Math.sin(b.yaw), Math.cos(b.yaw)); }
   }
+
+  /** How hard he would pant now, 0 to 1, if his mouth is free. */
+  pants() { return clamp(soft(this.puff, 0.10, 0.4) + (this.here ? 0.35 * this.love : 0) + soft(this.speed, 5, 9) * 0.6, 0, 1); }
 
   rejoin(far) {
     const c = this.camera.position, s = this.stride, a = Math.atan2(c.x - s.place.x, c.z - s.place.z);
@@ -290,8 +296,9 @@ export class Dog {
     if (!this.part || this.part === 1 && this.go(this.goal.x, this.goal.z, 0.95, 0.3) < 0.35) { if (!this.part || (this.pause = (this.pause ?? 0) + dt) > 1.6) { this.pause = 0; this.around(2.6, 8); this.part = 1; } }
     b.nose = 0.035; b.wag = 0.5;
     T.sniff -= dt; if (T.sniff < 0) { T.sniff = 1 + R() * 1.6; this.say('sniff', { level: 0.8 }); }
-    if (this.t > this.long - 0.6 && R() < dt * 0.7) this.say('sneeze', { level: 0.7 });
+    if (this.t > this.long - 0.6 && R() < dt * 0.7) this.sneeze();
   }
+  sneeze() { this.say('sneeze', { level: 0.7 }); }
   zoom(dt) { // the boxer special: flat out, tail tucked, round and round for no reason at all
     const s = this.stride, p = this.place;
     if (!this.part) { this.part = 1; this.way = R() < 0.5 ? 1 : -1; this.size = 5 + R() * 3.5; if (R() < 0.7) this.bark(); }

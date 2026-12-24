@@ -174,7 +174,7 @@ export class Body {
     this.onPaw = null; this.wagging = 0; this.beat = 0; this.noseAt = V();
     this.eyes = { yaw: 0, pitch: 0, t: 0 };
     this.bean = 0; this.hips = new Spring(); this.wave = [0, 0, 0, 0, 0]; this.contact = { dy: 0, dp: 0, up: new Spring(), tip: new Spring(), head: 0, fall: 0 };
-    this.sky = 0; this.stretch = 0; this.away = new Spring(); this.propped = 0; this.air = new Spring(); this.proud = 0; this.air2 = new Spring();
+    this.sky = 0; this.jolt = 0; this.stretch = 0; this.away = new Spring(); this.propped = 0; this.air = new Spring(); this.proud = 0; this.air2 = new Spring();
     this.tail = bones.tail3 ? new Tail(this, coat) : null; // a nub is just wagged; a real tail is its own thing
     this.feel(coat, index);
   }
@@ -656,8 +656,8 @@ export class Body {
     const dip = this.dip, down = Math.min(dip, 1.75), run = soft(u, 2.5, 8);
     const nod = this.going ? Math.sin(4 * PI * this.phase + 0.6) * 0.03 * soft(u, 0.3, 1) * (1 - run) + this.gather * 0.05 : 0;
     const proud = this.air2.to(this.proud, dt, 0.35); // chest out and head high (1), or head hung (-1)
-    e1.set(S.pitch.v * 0.35 + S.neck.v + 0.62 * run + down * 1.22 + nod + gp * 0.35 + this.bounce.a * 0.5 - proud * (proud > 0 ? 0.24 : 0.62), gy * 0.55, 0, 'YXZ'); q1.setFromEuler(e1); // the neck
-    e1.set(S.head.v + gp + this.level.pitch.v * 0.4 + dip * 0.62 + nod * 0.5 + proud * (proud > 0 ? 0.12 : -0.12), gy, tilt + Math.sin(this.clock * 2 * PI * 4.6 + 0.9) * this.shake * 0.62, 'YXZ'); q2.setFromEuler(e1); // the head
+    e1.set(S.pitch.v * 0.35 + S.neck.v + 0.62 * run + down * 1.22 + nod + gp * 0.35 + this.bounce.a * 0.5 - proud * (proud > 0 ? 0.24 : 0.62) + this.jolt * 0.45, gy * 0.55, 0, 'YXZ'); q1.setFromEuler(e1); // the neck
+    e1.set(S.head.v + gp + this.level.pitch.v * 0.4 + dip * 0.62 + nod * 0.5 + proud * (proud > 0 ? 0.12 : -0.12) + this.jolt * 0.75, gy, tilt + Math.sin(this.clock * 2 * PI * 4.6 + 0.9) * this.shake * 0.62, 'YXZ'); q2.setFromEuler(e1); // the head
     const sky = this.air.to(this.sky, dt, 0.35); if (sky > 0.001) { q1.multiply(q3.setFromAxisAngle(X, -0.38 * sky)); q2.multiply(q3.setFromAxisAngle(X, -0.95 * sky + 0.06 * Math.sin(this.clock * 5) * sky)); } // chin to the sky
     if (belly) { q1.slerp(q3.copy(q.chest).multiply(this.b1 ??= Q().setFromEuler(new THREE.Euler(-0.30, 0.10, 0))), belly); q2.slerp(q3.copy(q.chest).multiply(this.b2 ??= Q().setFromEuler(new THREE.Euler(-0.42, 0.16, -0.10))), belly); }
     const chain = () => {

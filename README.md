@@ -18,7 +18,7 @@ There are four views (behind him, beside him, on his back, Free look), three tim
 
 **The brush** works anywhere on him, and on the dogs, once they stand close and still. Hair lies the way you brush it, coat, mane and tail. He likes his rump done best, turns it straight to you when he wants it, and swings around when one side has had enough.
 
-**Cuervo** is the boxer. Whistle and he comes at a run. Rub him with your hand: he leans, tilts his head, and rolls over if you find the right spot. Then he goes back to being a boxer, sniffing about, play bowing and tearing around in circles.
+**Cuervo** is the boxer. Whistle and he comes at a run. Rub him with your hand: he leans, tilts his head, and rolls over if you find the right spot. Then he goes back to being a boxer, sniffing about, play bowing and tearing around in circles. He pants after a run, sneezes when he plays, grumbles when you ride off without him, lies down in the shade when he is hot, and now and then takes off after the wild horses until he is worn out.
 
 **Boozy** is the toy Aussie, under half Cuervo's size and in charge of him. Call him and somebody sings his name. Scratch his rump and his whole back end goes. He follows you like a shadow, asks for things in a tiny stuttering voice, and takes Cuervo's bed when he fancies it.
 
