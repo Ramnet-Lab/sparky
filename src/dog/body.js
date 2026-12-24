@@ -419,7 +419,7 @@ export class Body {
       if (Math.abs(dy) + Math.abs(dp) < 1e-4) break;
     } else { K.dy -= K.dy * ease(dt, 9); K.dp -= K.dp * ease(dt, 9); }
     // he has weight: what holds him up moves him, it does not flick him
-    const y = K.up.to(K.dy, dt, this.fresh ? 1e-4 : 0.09), tilt = K.tip.to(K.dp, dt, this.fresh ? 1e-4 : 0.13), deep = K.dy - y - 0.012; if (deep > 0) K.up.v += deep;
+    const y = K.up.to(K.dy, dt, this.fresh ? 1e-4 : 0.09), tilt = K.tip.to(K.dp, dt, this.fresh ? 1e-4 : 0.13), sunk = K.dy - y - 0.012; if (sunk > 0) K.up.v += sunk;
     if (Math.abs(K.up.v - K.dy) + Math.abs(tilt - K.dp) > 1e-5) { place(K.up.v, tilt); for (const l of this.legs) this.bend(l, 0); }
     this.root.position.copy(this.place); this.root.rotation.set(0, this.yaw, 0);
   }
