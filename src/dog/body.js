@@ -130,7 +130,7 @@ class Leg {
     const at = (n) => body.rest[n + (s > 0 ? 'L' : 'R')], names = k ? ['scapula', 'humerus', 'radius', 'carpus', 'toesF'] : [null, 'thigh', 'shin', 'meta', 'toesH'];
     Object.assign(this, { k, s, names: names.map((n) => n && n + (s > 0 ? 'L' : 'R')), top: at(names[1]), knee: at(names[2]), ankle: at(names[3]), toe: at(names[4]) });
     this.home = V(this.toe.x, 0, this.toe.z);
-    this.at = V(); this.from = V(); this.to = V(); this.rel = V(); this.off = 0.6; this.down = true; this.p = 0; this.lift = 0; this.free = 0; this.reach = V(); this.step = null; this.pitch = 0; this.curl = 0; this.give = V(); this.pull = 0; this.paddle = 0; this.limp = new Swing(1.7, 0.22); this.loose = 0; this.lifted = 0; this.beat = 0; this.load = 0;
+    this.at = V(); this.from = V(); this.to = V(); this.rel = V(); this.off = 0.6; this.down = true; this.p = 0; this.lift = 0; this.free = 0; this.reach = V(); this.step = null; this.pitch = 0; this.curl = 0; this.give = V(); this.pull = 0; this.paddle = 0; this.limp = new Swing(1.7, 0.22); this.loose = 0; this.over = 0; this.way = 0; this.lifted = 0; this.beat = 0; this.load = 0;
     this.long = this.top.distanceTo(this.knee) + (k ? this.knee.distanceTo(this.toe) : this.knee.distanceTo(this.ankle)); // straight
   }
 }
@@ -168,7 +168,7 @@ export class Body {
     this.headAt = V(); this.headV = V(); this.headA = V(); this.fresh = true;
     this.onPaw = null; this.wagging = 0; this.beat = 0; this.noseAt = V();
     this.eyes = { yaw: 0, pitch: 0, t: 0 };
-    this.bean = 0; this.hips = new Spring(); this.wave = [0, 0, 0, 0, 0]; this.contact = { dy: 0, dp: 0, head: 0 };
+    this.bean = 0; this.hips = new Spring(); this.wave = [0, 0, 0, 0, 0]; this.contact = { dy: 0, dp: 0, up: new Spring(), tip: new Spring(), head: 0, fall: 0 };
     this.sky = 0; this.propped = 0; this.air = new Spring(); this.proud = 0; this.air2 = new Spring();
     this.tail = bones.tail3 ? new Tail(this, coat) : null; // a nub is just wagged; a real tail is its own thing
     this.feel(coat, index);
@@ -407,16 +407,20 @@ export class Body {
     place(K.dy, K.dp); for (const l of this.legs) this.bend(l, dt);
     // the ground is solid: what lies on it lies on it, and no part of his trunk goes into it
     const front = S.front.v, rear = S.rear.v;
-    if (front > 0.01 || rear > 0.01 || S.drop.v > 0.05 || this.other) for (let i = 0; i < 4; i++) {
+    if (front > 0.01 || rear > 0.01 || S.drop.v > 0.05 || this.other) for (let i = 0; i < 6; i++) {
       const F = this.lowest(this.touch.front, HF), B = this.lowest(this.touch.rear, HB);
       F.gap -= this.propped; // resting on its head, its chest stays up that much
       for (const l of this.legs) if (!l.free) { const g = p[l.names[4]].y + this.place.y - l.at.y - l.toe.y, on = l.k ? F : B; if (g < Math.min(on.gap, -0.002)) { on.gap = g; on.z = p[l.names[1]].z; } } // folded as far as it goes, a leg he stands on holds him up
       const f = F.gap < 0 ? -F.gap : -F.gap * front, h = B.gap < 0 ? -B.gap : -B.gap * rear;
       let dy, dp = 0;
       if (front > 0.01 && Math.abs(F.z - B.z) > 0.12 * len) { dp = clamp(-(f - h) / (F.z - B.z), -0.2, 0.2); dy = h + dp * (B.z - MID.z - S.back.v); } else dy = Math.abs(f) > Math.abs(h) && F.gap < 0 ? f : h;
-      K.dy += dy; K.dp = clamp(K.dp + dp, -0.7, 0.7); place(K.dy, K.dp); for (const l of this.legs) this.bend(l, 0);
+      const less = i > 1 ? 0.6 : 1; // two places that take turns at being the lowest are met halfway
+      K.dy += dy * less; K.dp = clamp(K.dp + dp * less, -0.7, 0.7); place(K.dy, K.dp); for (const l of this.legs) this.bend(l, 0);
       if (Math.abs(dy) + Math.abs(dp) < 1e-4) break;
     } else { K.dy -= K.dy * ease(dt, 9); K.dp -= K.dp * ease(dt, 9); }
+    // he has weight: what holds him up moves him, it does not flick him
+    const y = K.up.to(K.dy, dt, this.fresh ? 1e-4 : 0.09), tilt = K.tip.to(K.dp, dt, this.fresh ? 1e-4 : 0.13), deep = K.dy - y - 0.012; if (deep > 0) K.up.v += deep;
+    if (Math.abs(K.up.v - K.dy) + Math.abs(tilt - K.dp) > 1e-5) { place(K.up.v, tilt); for (const l of this.legs) this.bend(l, 0); }
     this.root.position.copy(this.place); this.root.rotation.set(0, this.yaw, 0);
   }
 
@@ -504,7 +508,7 @@ export class Body {
       const up = l.down ? clamp((p[toes].y - toe.y) / (0.085 * this.k.leg), 0, 0.85) : 0; l.roll = lerp(l.roll ?? 0, toe.z < top.z ? Math.asin(up) : 0, ease(dt, 60));
       q[toes].copy(q2).multiply(q3.setFromAxisAngle(X, l.roll));
     }
-    if (l.free && loose > 0) this.hangs(l, base, dt, loose);
+    if (l.free && loose > 0) this.hangs(l, base, dt, loose); else if (dt) l.over *= Math.exp(-dt * 9);
   }
 
   /** A leg of another build may come up a little short of its paw: the shoulder or hip slides that last bit, so the paw stays put. */
@@ -536,21 +540,26 @@ export class Body {
     chain();
     // the ground pushes a leg he is lying on up against him
     const ahead = a4.set(0, 0, 1).applyQuaternion(base), sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
-    let way = 0; const kept = (this._kept ??= [Q(), Q(), Q(), Q()]), parts = [upper, lower, foot, toes]; parts.forEach((n, i) => kept[i].copy(q[n]));
-    for (let i = 0; i < 16; i++) {
-      if (i === 8) { way = -way; parts.forEach((n, j) => q[n].copy(kept[j])); chain(); } // not that way, then the other
-      let gap = 0, lever = 0;
-      const h = this.k.h, tip = (this._tip ??= V()).set(0, -0.012 * h, 0.075 * h).applyQuaternion(q[toes]).add(p[toes]);
-      for (const [at, thick] of [[p[lower], 0.042], [p[foot], 0.034], [p[toes], 0.028], [tip, 0.012]]) {
-        const g = at.y + this.place.y - this.ground(this.place.x + sin * at.z + cos * at.x, this.place.z + cos * at.z - sin * at.x) - thick * h;
-        if (g < gap) { gap = g; a5.copy(at).sub(p[upper]); lever = ahead.z * a5.x - ahead.x * a5.z; }
-      }
-      if (gap > -0.001) break;
-      way ||= Math.abs(lever) > 0.06 ? Math.sign(lever) : ahead.z >= 0 ? s : -s; // the way it is pushed, and no other
-      const turn = clamp(-gap / Math.max(Math.abs(lever), 0.05), 0, 0.4) * way; q2.setFromAxisAngle(ahead, turn);
-      for (const n of parts) q[n].premultiply(q2);
-      chain();
+    const kept = (this._kept ??= [Q(), Q(), Q(), Q()]), parts = [upper, lower, foot, toes], h0 = this.k.h; parts.forEach((n, i) => kept[i].copy(q[n]));
+    /** Lays the leg over by f, and says how far its lowest part then is from the ground. */
+    const over = (f) => {
+      q2.setFromAxisAngle(ahead, f); parts.forEach((n, i) => q[n].copy(q2).multiply(kept[i])); chain();
+      const tip = (this._tip ??= V()).set(0, -0.012 * h0, 0.075 * h0).applyQuaternion(q[toes]).add(p[toes]);
+      let gap = 9;
+      for (const [at, thick] of [[p[lower], 0.042], [p[foot], 0.034], [p[toes], 0.028], [tip, 0.012]]) gap = Math.min(gap, at.y + this.place.y - this.ground(this.place.x + sin * at.z + cos * at.x, this.place.z + cos * at.z - sin * at.x) - thick * h0);
+      return gap;
+    };
+    if (dt) {
+      let f = l.over; const g = over(f);
+      if (g < -0.001) { // the way that frees it soonest, and then that way until it is free
+        const a = over(f + 0.06), b = over(f - 0.06), way = Math.abs(a - b) > 0.003 || !l.way ? (a > b ? 1 : -1) : l.way; l.way = way;
+        let lo = f, best = Math.max(a, b), top = f + way * 0.06;
+        for (let i = 0; i < 12 && best < 0; i++) { lo = top; const s = over(top + way * 0.09); if (s < best) break; best = s; top += way * 0.09; }
+        f = top; if (best >= 0) for (let i = 0; i < 4; i++) { const m = (lo + f) / 2; if (over(m) < 0) lo = m; else f = m; }
+      } else { const back = f * Math.exp(-dt * 7); if (over(back) >= 0) f = back; }
+      l.over += (f - l.over) * ease(dt, 24);
     }
+    over(l.over);
     const T = p[toes], t = a5.copy(l.toe).setX(0).setZ(0); // where the paw is now, for when it comes down
     l.at.set(this.place.x + T.x * cos + T.z * sin, this.place.y + T.y - t.y, this.place.z - T.x * sin + T.z * cos);
   }
@@ -605,19 +614,21 @@ export class Body {
     chain();
     // his head lies on the ground when he is on his back, and never goes into it
     const K = this.contact, side = (this._side ??= V()).copy(X).applyQuaternion(q.chest);
-    if (belly || p.head.y < 0.40 * this.k.h) {
-      if (K.head) { q1.premultiply(q3.setFromAxisAngle(side, K.head)); q2.premultiply(q3); chain(); }
-      for (let i = 0; i < 4; i++) {
-        const t = this.lowest(this.touch.head, HH), gap = t.gap < 0 ? t.gap : t.gap * belly; if (Math.abs(gap) < 0.0015) break;
-        const lever = side.z * (t.x - p.neck1.x) - side.x * (t.z - p.neck1.z); if (Math.abs(lever) < (this.other ? 0.012 : 0.04)) break;
-        const turn = clamp(-gap / lever, -0.25, 0.25), most = this.other ? 1.7 : 1; K.head = clamp(K.head + turn, -most, most); q1.premultiply(q3.setFromAxisAngle(side, turn)); q2.premultiply(q3); chain();
-      }
-    } else K.head = 0;
+    if (belly || p.head.y < 0.40 * this.k.h || K.head) {
+      const n1 = (this._n1 ??= Q()).copy(q1), n2 = (this._n2 ??= Q()).copy(q2), most = this.other ? 1.7 : 1.1;
+      const at = (t) => { q3.setFromAxisAngle(side, t); q1.copy(q3).multiply(n1); q2.copy(q3).multiply(n2); chain(); return this.lowest(this.touch.head, HH).gap; };
+      // it has weight and a neck that holds it: it sinks until something bears it, and is pushed off whatever it would sink into
+      const g = at(K.head), e = K.head > 0 ? -0.04 : 0.04, slope = (at(K.head + e) - g) / e, L2 = Math.max(slope * slope, 0.012), w = g < 0 ? 30 : 13 * belly, own = 8 * (1 - belly);
+      K.fall = (K.fall - (clamp(g, -0.05, 0.05) * slope / L2 * w * w + K.head * own * own) * dt) / (1 + 2 * Math.max(w, own, 8) * dt);
+      if (this.fresh) K.fall = 0;
+      K.head = clamp(K.head + K.fall * dt, -most, most);
+      if (!belly && Math.abs(K.head) < 0.002 && g > 0) K.head = K.fall = 0;
+      at(K.head);
+    }
     if (this.other) { // on its back its neck may not be able to hold a big head clear: then it rests on it
       const sunk = belly > 0.5 ? -this.lowest(this.touch.head, HH).gap : -1;
       this.propped = sunk > 0.002 ? Math.min(0.09, this.propped + (sunk - 0.001) * ease(dt, 6)) : this.propped * Math.exp(-dt * (belly > 0.5 ? 0.05 : 6));
     }
-    if (!belly && K.head) K.head -= K.head * ease(dt, 8);
     this.noseAt.set(0, -0.005, 0.195).multiplyScalar(this.k.snout).applyQuaternion(q.head).add(p.head).applyQuaternion(this.root.quaternion).add(this.root.position);
 
     // what his head does to his ears, lips, tongue and tags

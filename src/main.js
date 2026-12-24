@@ -454,8 +454,8 @@ function under(x, y) {
 function pet(x, y, kind) {
   const a = under(x, y), was = hand.skin;
   if (!a) return false;
-  hand.skin = a.skin;
-  if (!hand.touch(x, y, kind)) { hand.skin = was; return false; }
+  hand.skin = a.skin; hand.eyes = a.eyes;
+  if (!hand.touch(x, y, kind)) { hand.skin = was; hand.eyes = petting.eyes; return false; }
   petting = a;
   return true;
 }
@@ -471,7 +471,7 @@ input.claim = (e) => {
   return true;
 };
 const letGo = (e) => { if (e.pointerId === owner) { owner = null; hand.lift(); root.classList.remove('rubbing'); } };
-addEventListener('pointermove', (e) => { if (e.pointerId === owner) hand.move(e.clientX, e.clientY); else if (e.pointerType === 'mouse' && !e.buttons && (here() || walker.on) && e.target === renderer.domElement && performance.now() - sniffed > 60) { sniffed = performance.now(); root.classList.toggle('over-him', !!under(e.clientX, e.clientY)); } });
+addEventListener('pointermove', (e) => { if (e.pointerId === owner) { if (hand.active) hand.move(e.clientX, e.clientY); else pet(e.clientX, e.clientY, e.pointerType); } else if (e.pointerType === 'mouse' && !e.buttons && (here() || walker.on) && e.target === renderer.domElement && performance.now() - sniffed > 60) { sniffed = performance.now(); root.classList.toggle('over-him', !!under(e.clientX, e.clientY)); } });
 addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
 addEventListener('blur', () => { if (owner !== null) letGo({ pointerId: owner }); });
 let sniffed = 0;

@@ -12,7 +12,10 @@ const ease = (dt, rate) => 1 - Math.exp(-dt * rate);
 const GAP = 0.0015;        // how far the skin of the hand stays off the coat, m
 const ARRIVE = 0.15, LEAVE = 0.3, GRACE = 0.25, STILL = 0.6; // s
 const YAW = 70 * Math.PI / 180, REST_YAW = 0.3; // the wrist's turn from the line of sight; a right arm comes in from the right
-const GLIDE = 2.4;         // m/s the hand travels at most to catch up after the spot under the pointer jumps
+const REACH = 17;          // 1/s how briskly the hand comes after the spot under the pointer: an arm has weight
+const FAST = 2.4, HOP = 0.12; // m/s it strokes at most, and how far from one spot to the next is a new part of him and no stroke
+const SLACK = 34;          // px the animal may carry a resting hand off the pointer before it drifts back
+const FRONT = 0.108, HEEL = 0.066, SIDE = 0.046, LID = 0.011; // the hand's reach round the spot, and what it leaves free round an eye, m
 const FINGERS = ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
 // bend of each joint beyond the model's own, radians: [least, most, at ease]
 const BEND = [[-0.35, 1.45, 0.2], [-0.05, 1.7, 0.35], [-0.15, 1.2, 0.2]];
@@ -84,7 +87,8 @@ function skinMaterial(show, detail) {
 }
 
 // ------------------------------------------------------------------ distance to the posed coat
-const near = V();
+const FLOPS = /ear|lip|flew|jowl|lid|jaw|tongue|tail|nose|thigh|shin|meta|toe|humerus|radius|carpus|leg|foot|arm/i; // and a leg that kicks
+const near = V(), scr = V(), lid = V(), grainQ = Q(), carry = Q();
 /** Signed distance from p to the triangles skin.gather() kept: + outside. 1 if there are none. */
 export function distanceTo(skin, p) {
   const v = skin.now, I = skin.index;
@@ -149,7 +153,7 @@ export class Hand {
     this.state = 'off'; // off, on, leaving
     this.x = 0; this.y = 0; this.kind = 'mouse'; this.k = 0; this.clock = 0;
     this.last = { tri: -1, u: 0, v: 0 }; this.lag = V(); this.vel = V(); this.glide = V(); this.normal = V(); this.quat = Q(); this.fore = Q(); this.spot = V();
-    this.lost = 0; this.still = 0; this.yaw = REST_YAW; this.turning = 0; this.heading = V(); this.push = 0; this.sent = 0; this.fresh = true;
+    this.lost = 0; this.still = 0; this.yaw = REST_YAW; this.turning = 0; this.heading = V(); this.push = 0; this.sent = 0; this.fresh = true; this.eyes = null; this.at = V(); this.grain = Q(); this.from = {}; this.bone = null; this.held = V(); this.aimed = Q(); this.stir = 0; this.rush = V(); this.moved = false; this.rim = 0;
     this.angle = new Float32Array(15); this.lifted = 0; this.tilts = { x: 0, z: 0 };
     this.stroke = { rest: V(), point: V(), speed: 0, press: 0, circling: 0 };
     this.model = null;
@@ -213,7 +217,7 @@ export class Hand {
     return true;
   }
 
-  move(x, y) { this.x = x; this.y = y; }
+  move(x, y) { if (Math.abs(x - this.x) + Math.abs(y - this.y) > 0.5) this.moved = true; this.x = x; this.y = y; }
 
   lift() { if (this.state === 'on') this.state = 'leaving'; }
 
@@ -236,27 +240,65 @@ export class Hand {
       this.skin.where(this.last.tri, this.last.u, this.last.v, s.point);
       s.speed = this.vel.length();
       s.press = clamp(this.k * (1 - s.speed * 0.35), 0.2, 1);
+      s.eye = this.rim;
       s.circling = soft(Math.abs(this.turning), 1.6, 4);
       this.onStroke(s);
     }
   }
 
-  /** The spot it lies on: carried with the animal, moved by the pointer, and eased over any jump. */
+  /** The bone that carries a spot. What flops or kicks (ears, lips, a scratching leg) shakes under the hand, and does not shake the hand. */
+  under(tri) {
+    const { bi, bw, index, coat } = this.skin, v = index[tri * 3] * 4;
+    let k = 0;
+    for (let c = 1; c < 4; c++) if (bw[v + c] > bw[v + k]) k = c;
+    let bone = coat.skeleton.bones[bi[v + k]];
+    while (FLOPS.test(bone.name) && bone.parent?.isBone) bone = bone.parent;
+    return bone;
+  }
+
+  /** The spot it lies on. It rides on the skin; only the pointer moves it over the skin, and a pointer at rest leaves it where it lies. */
   follow(dt) {
-    const skin = this.skin, last = this.last;
+    const skin = this.skin, last = this.last, c = this.camera;
     skin.where(last.tri, last.u, last.v, probe); // the old spot, where the animal has taken it
-    const hit = this.state === 'on' ? this.find(this.x, this.y) : null;
+    if (!this.fresh) { // everything the hand remembers turns with him
+      carry.copy(this.bone.getWorldQuaternion(grainQ)).multiply(this.grain.invert());
+      this.quat.premultiply(carry).normalize(); this.aimed.premultiply(carry).normalize();
+      this.glide.applyQuaternion(carry).add(this.bone.localToWorld(seg.copy(this.held))).sub(probe);
+      for (const v of [this.normal, this.rush, this.vel, this.lag, this.heading]) v.applyQuaternion(carry);
+    }
+    Object.assign(this.from, last);
     step.set(0, 0, 0);
-    if (hit) {
-      this.lost = 0;
-      step.subVectors(hit.point, probe);
-      last.tri = hit.tri; last.u = hit.u; last.v = hit.v;
-      if (step.lengthSq() > 0.0144) { this.glide.sub(step); step.set(0, 0, 0); } // from one part of the animal to another is no stroke
-      else this.glide.addScaledVector(step, -1);
-      probe.copy(hit.point);
-    } else if (this.state === 'on' && (this.lost += dt) > GRACE) this.lift();
-    const left = this.glide.length();
-    if (left > 0) this.glide.multiplyScalar(Math.max(0, left - Math.min(left * ease(dt, 24), GLIDE * dt)) / left);
+    if (this.state === 'on') {
+      this.stir = this.moved ? 1 : this.stir * Math.exp(-dt * 6); this.moved = false;
+      c.updateMatrixWorld();
+      scr.copy(probe).project(c);
+      const ax = (scr.x * 0.5 + 0.5) * innerWidth, ay = (0.5 - scr.y * 0.5) * innerHeight, dx = this.x - ax, dy = this.y - ay, off = Math.hypot(dx, dy);
+      const px = 2 * Math.tan(c.fov * Math.PI / 360) * tmp.setFromMatrixPosition(c.matrixWorld).distanceTo(probe) / innerHeight; // m to a pixel there
+      const go = Math.min(off * ease(dt, 45 * this.stir) + Math.max(0, off - SLACK) * ease(dt, 1.4), off, FAST * dt / px), mx = dx / (off || 1) * go, my = dy / (off || 1) * go;
+      let hit = null;
+      if (go > 0.05) {
+        for (const [u, v] of [[mx, my], [mx, 0], [0, my]]) { // at his edge it slides along the edge
+          hit = this.find(ax + u, ay + v);
+          if (hit && hit.point.distanceTo(probe) > HOP && this.stir < 0.3) hit = null; // a leg went by in front: stay on the spot
+          if (hit) break;
+        }
+      }
+      this.lost = off * px > 0.3 ? this.lost + dt : 0;
+      if (this.lost > GRACE) this.lift(); // the pointer has left him
+      if (hit) { last.tri = hit.tri; last.u = hit.u; last.v = hit.v; this.at.copy(hit.point); } else this.at.copy(probe);
+      this.spare();
+      step.subVectors(this.at, probe);
+      this.glide.sub(step); // the hand has that way to travel
+      if (step.lengthSq() > HOP * HOP) step.set(0, 0, 0); // from one part of the animal to another is no stroke
+      probe.copy(this.at);
+    }
+    this.bone = this.under(last.tri); this.bone.getWorldQuaternion(this.grain); this.bone.worldToLocal(this.held.copy(probe));
+    if (this.fresh) { this.glide.set(0, 0, 0); this.rush.set(0, 0, 0); }
+    // a spring without a bounce brings it over
+    tmp.copy(this.rush).addScaledVector(this.glide, REACH);
+    const fade = Math.exp(-REACH * dt);
+    this.rush.copy(tmp).multiplyScalar(-REACH * dt).add(seg.copy(tmp).addScaledVector(this.glide, -REACH)).multiplyScalar(fade);
+    this.glide.addScaledVector(tmp, dt).multiplyScalar(fade);
     this.spot.copy(probe).add(this.glide);
 
     const was = this.vel.length();
@@ -271,6 +313,38 @@ export class Hand {
       if (Math.abs(turned) < 1.2) this.turning += turned;
     }
     if (speed > 0.05) this.heading.copy(this.vel);
+  }
+
+  /** Nobody puts a hand on an eye: the spot is pushed off by as much as fingers, palm or heel would cover one. eyes: [{ bone, at, r }]. */
+  spare() {
+    const { at, last, skin } = this;
+    this.rim = 0;
+    if (!this.eyes || this.fresh) return;
+    Y.copy(this.normal); Z.set(0, 0, 1).applyQuaternion(this.quat); Z.addScaledVector(Y, -Z.dot(Y)).normalize(); X.crossVectors(Y, Z);
+    let mx = 0, mz = 0;
+    const seen = this.eyes.map((e) => {
+      lid.copy(e.at).applyMatrix4(e.bone.matrixWorld).sub(at);
+      return { x: lid.dot(X), z: lid.dot(Z), y: lid.dot(Y), r: e.r + LID };
+    }).filter((e) => Math.abs(e.y) < 0.09 + e.r);
+    for (let turn = 0; turn < 4; turn++) {
+      let clear = true;
+      for (const e of seen) {
+        const x = e.x - mx, z = e.z - mz, ahead = FRONT + e.r - z, back = z + HEEL + e.r, side = SIDE + e.r - Math.abs(x);
+        if (ahead <= 0 || back <= 0 || side <= 0) continue;
+        clear = false;
+        if (side < Math.min(ahead, back) && !turn) mx -= (Math.sign(x) || 1) * side; // the shortest way off
+        else if (ahead < back) mz -= ahead; else mz += back; // between the two, only up his brow or down his nose
+      }
+      if (clear) break;
+    }
+    if (!mx && !mz) return;
+    this.rim = 1;
+    // a little of the way at a time, and never onto another part of him: failing that it stays where it was
+    skin.where(this.from.tri, this.from.u, this.from.v, seg);
+    lid.copy(at).addScaledVector(X, mx).addScaledVector(Z, mz).sub(seg).clampLength(0, 0.03).add(seg).addScaledVector(Y, 0.1);
+    const on = skin.ray(lid, tmp.copy(Y).negate());
+    if (!on || on.point.distanceTo(seg) > 0.055) { at.copy(seg); Object.assign(last, this.from); return; }
+    at.copy(on.point); last.tri = on.tri; last.u = on.u; last.v = on.v;
   }
 
   /** Turns the hand to the skin and the viewer, rests the palm, and bends the fingers. */
@@ -312,7 +386,7 @@ export class Hand {
     Z.copy(away).applyAxisAngle(Y, this.yaw);
     X.crossVectors(Y, Z).normalize(); Z.crossVectors(X, Y);
     aim.setFromRotationMatrix(basis.makeBasis(X, Y, Z));
-    if (fresh) this.quat.copy(aim); else this.quat.slerp(aim, ease(dt, 18));
+    if (fresh) { this.quat.copy(aim); this.aimed.copy(aim); } else this.quat.slerp(this.aimed.slerp(aim, ease(dt, 20)), ease(dt, 20));
     const q = g.quaternion.copy(this.quat);
     Y.set(0, 1, 0).applyQuaternion(q);
 
@@ -333,12 +407,12 @@ export class Hand {
     let low = 1;
     for (const p of M.palms) low = Math.min(low, distanceTo(skin, probe.copy(p).applyQuaternion(q).add(g.position)));
     const lift = clamp(GAP - low, -0.03, 0.05);
-    if (fresh) this.lifted = lift; else this.lifted += (lift - this.lifted) * ease(dt, lift > this.lifted ? 40 : 14);
+    if (fresh) this.lifted = lift; else this.lifted += (lift - this.lifted) * ease(dt, lift > this.lifted ? 26 : 10);
     g.position.addScaledVector(Y, this.lifted);
 
     this.bend(dt);
 
-    // whatever still cuts into the coat lifts the whole hand clear at once, and lets it down gently
+    // whatever still cuts into the coat lifts the whole hand clear, and lets it down gently
     let under = 0;
     const test = (p, flesh) => { under = Math.min(under, distanceTo(skin, probe.copy(p).applyQuaternion(q).add(g.position)) - flesh); };
     for (const finger of M.fingers) for (const b of finger) {
@@ -347,7 +421,8 @@ export class Hand {
       test(mid.lerpVectors(from, to, 0.5), b.mid);
     }
     for (const p of M.palms) test(p, 0);
-    this.push = Math.max(Math.min(-under, 0.04), fresh ? 0 : this.push * Math.exp(-dt * 7));
+    const need = clamp(-under, 0, 0.04);
+    if (fresh) this.push = need; else this.push += (need - this.push) * ease(dt, need > this.push ? 30 : 5);
     g.position.addScaledVector(Y, this.push);
 
     this.arm(dt);
