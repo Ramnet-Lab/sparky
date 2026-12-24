@@ -11,7 +11,10 @@ const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Path {
   /** half: half the animal's width and a little air. */
-  constructor(boxes, trees, half = HALF) { this.boxes = boxes; this.trees = trees; this.half = half; this.trunks = []; this.close = []; }
+  constructor(boxes, trees, half = HALF) {
+    this.boxes = boxes; this.trees = trees; this.half = half; this.trunks = []; this.close = [];
+    this.bold = false; this.crash = null; this.point = { x: 0, z: 0 }; // ridden, he goes where he is put, and rails can break
+  }
 
   /** Gathers what stands near (x, z): trunks within r, walls and rails within `long`. */
   around(x, z, r, long = r) {
@@ -19,7 +22,7 @@ export class Path {
     this.close.length = 0;
     if (Math.hypot(x + origin.x, z + origin.z) < long + 150) for (const b of this.boxes) {
       const bx = b.x - origin.x, bz = b.z - origin.z;
-      if (Math.abs(bx - x) < long + b.hx + 3 && Math.abs(bz - z) < long + b.hz + 3) this.close.push({ x: bx, z: bz, hx: b.hx, hz: b.hz });
+      if (Math.abs(bx - x) < long + b.hx + 3 && Math.abs(bz - z) < long + b.hz + 3) this.close.push({ x: bx, z: bz, hx: b.hx, hz: b.hz, rail: b.rail, box: b });
     }
   }
 
@@ -32,6 +35,7 @@ export class Path {
       if (side < r && along > 0) best = Math.min(best, along - Math.sqrt(r * r - side * side));
     }
     for (const b of this.close) { // a ray against the box grown by half his width
+      if (b.rail && this.reckless) continue;
       const ox = x - b.x, oz = z - b.z;
       if (Math.abs(ox) < b.hx + HALF && Math.abs(oz) < b.hz + HALF) { // already brushing it (his chest swings in when he turns on the spot): any way that does not bring him nearer is open
         const dx = ox - Math.max(-b.hx, Math.min(b.hx, ox)), dz = oz - Math.max(-b.hz, Math.min(b.hz, oz));
@@ -73,8 +77,10 @@ export class Path {
         meet(t.x, t.z, a, t.r + (a > 0.8 ? 0.2 : BODY));
       }
       for (const b of this.close) for (let i = 0; i <= 6; i++) {
-        const a = -REAR + (NOSE + REAR) * i / 6, x = p.x + sx * a, z = p.z + sz * a;
-        meet(Math.max(b.x - b.hx, Math.min(b.x + b.hx, x)), Math.max(b.z - b.hz, Math.min(b.z + b.hz, z)), a, a > 0.8 ? 0.2 : BODY);
+        const a = -REAR + (NOSE + REAR) * i / 6, x = p.x + sx * a, z = p.z + sz * a, r = a > 0.8 ? 0.2 : BODY;
+        const cx = Math.max(b.x - b.hx, Math.min(b.x + b.hx, x)), cz = Math.max(b.z - b.hz, Math.min(b.z + b.hz, z));
+        if (b.rail && (b.rail.down || Math.hypot(x - cx, z - cz) < r && this.meetRail(b, stride, a, cx, cz))) continue;
+        meet(cx, cz, a, r);
       }
       if (deep < 0.002) break;
     }
@@ -84,11 +90,22 @@ export class Path {
     return stop;
   }
 
+  /** He has reached a rail `a` meters ahead of his middle. True if it is not in his way: cleared in the air, or gone. */
+  meetRail(b, stride, a, x, z) {
+    const clear = stride.under?.(a), over = clear !== undefined && clear >= 0.35;
+    if (this.bold && this.crash && !(clear >= 1)) {
+      this.point.x = x; this.point.z = z;
+      if (this.crash(b.box, stride, this.point, over ? clear : 0)) return true;
+    }
+    return over;
+  }
+
   /** Bends a wish to what is possible. Returns [speed, course]. */
   guide(stride, speed, course) {
     const { x, z } = stride.place, far = 3 + stride.speed * 1.5, long = Math.max(far, halt(stride.speed) + 2);
     this.around(x, z, far + 6, long);
-    if (!speed || course === null || (!this.trunks.length && !this.close.length)) return [speed, course];
+    this.reckless = this.bold; // ridden, rails do not turn or slow him ahead of time
+    if (!speed || course === null || (!this.trunks.length && !this.close.length)) { this.reckless = false; return [speed, course]; }
     // of the headings near the one asked for, the first that is open
     const open = (h, d, trunks) => Math.max(0, this.clear(x, z, h, d + CHEST, trunks) - CHEST); // from his middle, so a thin rail cannot slip in behind his chest as he turns
     const need = Math.min(far, 1.6 + stride.speed * 0.9);
@@ -102,6 +119,7 @@ export class Path {
     const ahead = open(stride.yaw, far) - 0.75, wall = this.close.length ? open(stride.yaw, long, NONE) - 0.75 : long;
     let most = ahead >= far - 0.8 ? speed : ahead <= 0 ? 0 : Math.sqrt(2 * 2.6 * ahead);
     if (wall < long - 0.8) most = Math.min(most, wall <= 0 ? 0 : safe(wall));
+    this.reckless = false;
     return [most < Math.min(speed, 0.5) ? 0 : Math.min(speed, most), pick];
   }
 }

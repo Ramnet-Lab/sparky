@@ -15,6 +15,7 @@ export default defineConfig({
   base: './',
   plugins: [files(), rapierWasm(), stamp()],
   optimizeDeps: { exclude: ['@dimforge/rapier3d-simd'] },
+  server: { watch: { ignored: ['**/tmp/**', '**/reference/**', '**/sparky/models/**'] } }, // scratch: thousands of files nobody edits by hand
   worker: { format: 'es' },
   build: { target: 'esnext', chunkSizeWarningLimit: 2500, rollupOptions: { input: { main: 'index.html' } } },
 });

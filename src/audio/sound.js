@@ -15,6 +15,7 @@ Object.assign(DOG, { peep: [0.45, 1], yip: [0.55, 1], growlet: [0.6, 1] }); // t
 Object.assign(VOICE, DOG, { whistle: [0.55, 1], whistle2: [0.55, 1], boozy: [0.85, 1], meow: [0.6, 1], hiss: [0.5, 1], chirp: [0.55, 1] });
 Object.assign(DOG, { woof: [0.6, 1], whimper: [0.65, 1], yawl: [0.65, 1], nose: [0.55, 1], snore: [0.55, 1], huff: [0.6, 1], yap: [0.55, 1] });
 Object.assign(VOICE, DOG);
+Object.assign(VOICE, { crack: [0.9, 1], creak: [0.6, 1] }); // fence rails
 // his own voice and mouth: they come from sound.self when no place is given
 const SPARKY = new Set(['snort', 'whinny', 'nicker', 'shake', 'sigh', 'yawn', 'sip', 'tear', 'chew']);
 // how loud at d meters: voices and hooves, then the quieter things that carry less
@@ -23,7 +24,7 @@ const PAW = (d) => 1 / (1 + Math.max(0, d - 1.5) / 8), PANT = (d) => 1 / (1 + Ma
 const HEARD = 12; // placed voices, built once
 const DOG_VOICES = 3; // most dog sounds at once; paws, panting and rubbing have their own limits
 const STEP = 0.015; // loudness envelope step, seconds
-const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.35, woo: 0.9, whine: 1.4, woof: 0.32, whimper: 0.7, yawl: 1.5, nose: 1.5, snore: 0.65, huff: 0.2, yap: 0.17, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, boozy: 0.8, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
+const TYPICAL = { crack: 0.5, creak: 0.9, snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.35, woo: 0.9, whine: 1.4, woof: 0.32, whimper: 0.7, yawl: 1.5, nose: 1.5, snore: 0.65, huff: 0.2, yap: 0.17, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, boozy: 0.8, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
 const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
 
 /** Three seconds of pink noise, its loudness wandering slowly as hair gives under a palm, joined end to end. */
@@ -183,6 +184,15 @@ export class Sound {
     await audio('shots'); // hooves matter most
     if (this.buffers.shots) this.offset = this._lead(this.buffers.shots);
     await Promise.all([...LOOPS, 'purr', 'comb'].map(audio));
+    // wood giving way: a small sprite of its own, same marker click
+    try {
+      const wood = await (await get('crack.json')).json();
+      await audio('crack');
+      if (this.buffers.crack) {
+        const lead = this._lead(this.buffers.crack);
+        for (const [name, list] of Object.entries(wood.sprite)) this.index.sprite[name] = list.map(([from, length]) => [from + lead, length, 'crack']);
+      }
+    } catch { /* silent without it */ }
     // the small dog, the cat and the calls for them: their own sprite, with the same marker click
     try {
       const more = await (await get('friends.json')).json();

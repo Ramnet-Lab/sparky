@@ -213,7 +213,7 @@ export class Traced {
     const back = group.matrixWorld.clone().invert(), pts = [], idx = [], v = new THREE.Vector3(), m = new THREE.Matrix4();
     let base = 0;
     group.traverse((o) => {
-      if (!o.isMesh || !o.castShadow || /door|straw|hay|water/i.test(`${o.name} ${o.parent?.name}`)) return;
+      if (!o.isMesh || !o.castShadow || /door|straw|hay|water|loose/i.test(`${o.name} ${o.parent?.name}`)) return;
       const p = o.geometry.getAttribute('position'), ix = o.geometry.index;
       m.multiplyMatrices(back, o.matrixWorld);
       for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); pts.push(v.x, v.y, v.z); }
@@ -222,9 +222,11 @@ export class Traced {
         const t = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k) + base), size = Math.max(...[0, 1, 2].map((c) => Math.max(...t.map((k) => pts[k * 3 + c])) - Math.min(...t.map((k) => pts[k * 3 + c]))));
         if (size > 0.35) idx.push(...t); // nails and splinters throw no light worth following
       }
+      if (o.userData.version !== undefined) this.live = { mesh: o, base, seen: 0 }; // wood that can break
       base += p.count;
     });
-    return idx.length ? new Boxes(new Float32Array(pts), new Uint32Array(idx)) : null;
+    this.pts = new Float32Array(pts);
+    return idx.length ? new Boxes(this.pts, new Uint32Array(idx)) : null;
   }
 
   pose() {
@@ -330,6 +332,11 @@ export class Traced {
 
   /** Before the picture: their triangles where they are now. */
   update() {
+    const l = this.live;
+    if (l && l.seen !== l.mesh.userData.version) { // a fence has broken: its triangles are gone from the rays too
+      l.seen = l.mesh.userData.version; this.lost = true;
+      this.pts.set(l.mesh.geometry.attributes.position.array, l.base * 3); this.barn.fit(this.pts);
+    }
     this.pose();
     this.him.fit(this.now);
     for (const t of this.touches) this.renderer.compute(t);

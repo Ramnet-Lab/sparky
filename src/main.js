@@ -88,6 +88,7 @@ let walker = null; // made further down, once the dogs are
 const stride = new Stride(horse, gaits, ground), sound = new Sound(), dust = new Dust(scene);
 /** What he keeps his body out of: the trunks, and her when she is on foot. While she brushes him it is she who makes room, so he can swing his rump round. */
 const path = new Path(barn.blockers, { blockers: (x, z, r, out) => { trees.blockers(x, z, r, out); if (walker?.on && !brushingHim()) out.push({ x: walker.place.x, z: walker.place.z, r: 0.25 }); return out; } });
+path.crash = barn.fence.arm(dust, sound);
 stride.put(START.x, START.z, 0);
 stride.solid = () => { if (opening.go) path.keep(stride); };
 onShift((dx, dz) => { stride.shift(dx, dz); horse.sim.origin.x += dx; horse.sim.origin.z += dz; });
@@ -326,7 +327,8 @@ function grooming(dt) { // returns the way he wants to stand, or null
 function framing(dt) {
   const pal = here();
   if (pal && !brush.held) {
-    const b = pal.body, low = b.pose === 'belly' || b.pose === 'lie', tall = camera.aspect < 1, f = { pitch: low ? 0.42 : 0.10, far: low ? 1.95 : 1.75, up: low ? 0.26 : 0.52, ahead: low ? 0.05 : 0.14, fov: 38, follow: 0 };
+    const b = pal.body, low = b.pose === 'belly' || b.pose === 'lie', tall = camera.aspect < 1, f = { pitch: low ? 0.42 : 0.10, far: low ? 1.95 : 1.75, up: low ? 0.26 : 0.52, ahead: low ? 0.05 : 0.14, fov: 38, follow: 0 }, k = pal.tall / dog.tall;
+    f.far *= lerp(1, k, 0.75); f.up *= k; f.ahead *= k; f.low = 0.38 * k; // down to a small dog's own height, and as much closer
     if (tall) f.far *= 0.92;
     if (pal.t < 1.6) Object.assign(f, { yaw: meet ??= Math.atan2(camera.position.x - pal.place.x, camera.position.z - pal.place.z), world: true, now: true });
     return f;
@@ -549,10 +551,12 @@ function step(dt) {
     pools.drop(spot.x, spot.z, clamp(0.2 + stride.speed * 0.16, 0, 0.9));
     if (stride.speed > 2.2) dust.splash(spot, stride.place.y + deep, stride.speed * 0.9, { x: sin, z: cos });
   }
+  path.bold = !walker.on && !will.on;
   [speed, course] = path.guide(stride, speed, course);
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
+  barn.fence.update(dt, stride);
   for (const a of pack) { a.dog.update(dt); a.pup.sway?.update(dt, a.dog.place, a.dog.body.yaw, a.pup.scale, horse.sim.wind); }
   share.time.value = clock;
   const p = stride.place, breeze = 0.95 + 0.35 * Math.sin(clock * 0.31) + 0.2 * Math.sin(clock * 0.83 + 1);

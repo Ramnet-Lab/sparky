@@ -23,6 +23,7 @@ export class Eye {
     this.settle = 1; // 0 right after a change of view, 1 when it has arrived
     this.fresh = true;
     this.frame = null; // a picture he asks for: { yaw, world, pitch, far, up, ahead, fov, follow, now }
+    this.floor = 0.38; // the eye never sinks closer to the ground than this
     this.blocked = null; // (x, z, heading, far) => open meters
   }
 
@@ -73,6 +74,7 @@ export class Eye {
     }
     this.pitch = clamp(this.pitch, v.follow === 3 ? -0.7 : -0.22, 1.25);
     for (const n of ['far', 'up', 'ahead']) this[n] = damp(this[n], v[n], f || this.framed > 0 ? 2.4 : k * 0.6, dt);
+    this.floor = damp(this.floor, f?.low ?? 0.38, 2.4, dt); // nearer the ground for a small dog
     this.framed = f ? 2.5 : Math.max(0, (this.framed ?? 0) - dt); // out of a close picture as gently as into it
     this.fov = damp(this.fov, v.fov + (tall ? 9 : 0) + (v.follow === 1 ? 7 * fast : 0), 3, dt);
     const sin = Math.sin(stride.yaw), cos = Math.cos(stride.yaw), rise = v.follow === 3 ? stride.lift.y - stride.ref.y : 0;
@@ -82,7 +84,7 @@ export class Eye {
     this.point.x = damp(this.point.x, at.x, lag, dt); this.point.z = damp(this.point.z, at.z, lag, dt); this.point.y = damp(this.point.y, at.y, lerp(2.4, v.follow === 3 ? 30 : 7, this.slide * this.slide), dt);
     const far = this.far * (v.follow === 3 ? 1 : this.zoom * (tall ? (v.follow === 2 ? 1.75 : f?.world || f?.now === undefined && f ? 1.35 : 1.22) : 1));
     let open = far;
-    if (this.blocked && far > 1) open = Math.max(1.3, Math.min(far, this.blocked(this.point.x, this.point.z, this.yaw, far + 0.4) + 0.2));
+    if (this.blocked && far > 1) open = Math.max(Math.min(1.3, far), Math.min(far, this.blocked(this.point.x, this.point.z, this.yaw, far + 0.4) + 0.2));
     this.pull = damp(this.pull, open / Math.max(far, 0.01), open < far * this.pull ? 14 : 2.5, dt);
     this.place(this.point, this.yaw, this.pitch, far * this.pull, this.fov);
     this.arrive(dt);
@@ -91,7 +93,7 @@ export class Eye {
   place(point, yaw, pitch, far, fov, drop = this.camera.aspect < 1 ? 0.1 : 0) {
     way.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     eye.copy(point).addScaledVector(way, far);
-    const low = this.ground(eye.x, eye.z) + 0.38;
+    const low = this.ground(eye.x, eye.z) + this.floor;
     if (far > 1 && eye.y < low) eye.y = low;
     const c = this.camera;
     c.position.copy(eye);

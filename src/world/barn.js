@@ -6,6 +6,7 @@ import {
 } from 'three/tsl';
 import { height, random } from './height.js';
 import { origin, onShift, share } from './space.js';
+import { Fence } from './fence.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
@@ -485,44 +486,13 @@ function litter(straw, count, pick) {
 }
 
 // ---------------------------------------------------------------- yard
-const post = (wood, x, z, high, r) => {
-  const y = height(x, z), lean = V(rnd(-0.035, 0.035), 0, rnd(-0.035, 0.035));
-  tube(wood, [V(x, y - 0.15, z), V(x, y + high * 0.5, z).addScaledVector(lean, 0.5), V(x, y + high + rnd(-0.06, 0.05), z).add(lean)], (t) => r * (1.12 - 0.22 * t), 6, { rough: 0.3, cap: true, tint: [1.02, 0.95, 0.86] });
-};
-/** A split rail fence through the given corners, following the land. */
-function fence(wood, blockers, corners, spacing = 2.4) {
-  for (let s = 1; s < corners.length; s++) {
-    const [ax, az] = corners[s - 1], [bx, bz] = corners[s], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / spacing));
-    for (let k = 0; k <= n; k++) {
-      const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n;
-      if (k || s === 1) post(wood, x, z, 1.35, 0.085);
-      if (k === n) break;
-      const x2 = ax + (bx - ax) * (k + 1) / n, z2 = az + (bz - az) * (k + 1) / n;
-      for (const h of [0.42, 0.8, 1.17]) {
-        const a = V(x, height(x, z) + h + rnd(-0.04, 0.04), z), b = V(x2, height(x2, z2) + h + rnd(-0.04, 0.04), z2);
-        a.lerp(b, -0.035); b.lerp(a, -0.035);
-        const r = rnd(0.04, 0.058);
-        tube(wood, line(a, b, 2, 0.028), () => r * rnd(0.85, 1.12), 5, { rough: 0.35, tint: [0.98, 0.93, 0.86] });
-      }
-      // boxes stay axis aligned: one covers a straight side, a slanted run takes short steps
-      if (ax === bx || az === bz) continue;
-      const steps = Math.ceil(Math.hypot(x2 - x, z2 - z) / 0.7);
-      for (let i = 0; i < steps; i++) {
-        const cx = x + (x2 - x) * (i + 0.5) / steps, cz = z + (z2 - z) * (i + 0.5) / steps;
-        blockers.push({ x: cx, z: cz, hx: Math.abs(x2 - x) / steps / 2 + 0.09, hz: Math.abs(z2 - z) / steps / 2 + 0.09 });
-      }
-    }
-    if (ax === bx || az === bz) blockers.push({ x: (ax + bx) / 2, z: (az + bz) / 2, hx: Math.abs(bx - ax) / 2 + 0.09, hz: Math.abs(bz - az) / 2 + 0.09 });
-  }
-}
-
-function yard(wood, iron, straw, water, blockers, quality) {
+function yard(wood, iron, straw, water, blockers, quality, fences, rails) {
   // paddocks either side, leaving the way out wide open
-  fence(wood, blockers, [[-6.6, -14], [-22, -14], [-22, 15], [-10.5, 15], [-10.5, -3], [-6.6, -3]]);
-  fence(wood, blockers, [[6.6, -14], [22, -14], [22, 15], [10.5, 15], [10.5, -3], [6.6, -3]]);
+  fences.run(rails, [[-6.6, -14], [-22, -14], [-22, 15], [-10.5, 15], [-10.5, -3], [-6.6, -3]]);
+  fences.run(rails, [[6.6, -14], [22, -14], [22, 15], [10.5, 15], [10.5, -3], [6.6, -3]]);
   // fences running off into the pasture
-  fence(wood, blockers, [[22, 15], [24, 52], [44, 84], [82, 104]], 2.8);
-  fence(wood, blockers, [[-22, 15], [-30, 34], [-58, 50], [-86, 56]], 2.8);
+  fences.run(rails, [[22, 15], [24, 52], [44, 84], [82, 104]], 2.8);
+  fences.run(rails, [[-22, 15], [-30, 34], [-58, 50], [-86, 56]], 2.8);
 
   // water trough: galvanized stock tank
   const tx = -8.4, tz = 4.2, ring = (h, grow) => Array.from({ length: 37 }, (_, k) => {
@@ -556,7 +526,7 @@ function yard(wood, iron, straw, water, blockers, quality) {
 
   // hitching rail
   const hx = 8.1;
-  for (const z of [2.2, 4.4, 6.6]) post(wood, hx, z, 1.12, 0.11);
+  for (const z of [2.2, 4.4, 6.6]) fences.post(wood, hx, z, 1.12, 0.11);
   tube(wood, line(V(hx, 1.09, 1.9), V(hx, 1.11, 6.9), 8, 0.012), 0.075, 9, { rough: 0.2, cap: true, tint: [1, 0.9, 0.78] });
   blockers.push({ x: hx, z: 4.4, hx: 0.15, hz: 2.55 });
   for (const z of [3.1, 3.3]) tube(straw, Array.from({ length: 24 }, (_, k) => V(hx + Math.cos(k / 23 * 7) * 0.092, 1.1 + Math.sin(k / 23 * 7) * 0.092, z + k * 0.004)), 0.01, 4, { tint: [0.95, 0.68, 0.38], vScale: 3 });
@@ -752,7 +722,8 @@ export async function makeBarn({ quality = 'medium' } = {}) {
 
   building(wood, iron, roof, glow); await breathe();
   inside(wood, iron, straw); await breathe();
-  yard(wood, iron, straw, water, blockers, quality); await breathe();
+  const fences = new Fence(blockers, { tube, line, rnd }), rails = new Pile(); // the fences are their own wood, so they can come apart
+  yard(wood, iron, straw, water, blockers, quality, fences, rails); await breathe();
   hardware(iron);
 
   // hay in the feed bay and up in the loft
@@ -792,6 +763,7 @@ export async function makeBarn({ quality = 'medium' } = {}) {
     return m;
   };
   mesh(wood, mats.wood); await breathe();
+  group.add(...fences.build(rails, mats.wood));
   mesh(roof, mats.roof); mesh(iron, mats.iron); mesh(straw, mats.straw);
   mesh(floor, mats.floor, false); mesh(glow, mats.glow, false); mesh(water, mats.water, false);
 
@@ -834,5 +806,5 @@ export async function makeBarn({ quality = 'medium' } = {}) {
   group.position.set(-origin.x, 0, -origin.z);
   onShift((dx, dz) => { group.position.x += dx; group.position.z += dz; });
 
-  return { group, doors: { set }, blockers, lamp };
+  return { group, doors: { set }, blockers, lamp, fence: fences };
 }
