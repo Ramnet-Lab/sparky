@@ -183,4 +183,4 @@ HOW = SimpleNamespace(
 if __name__ == "__main__":
     if "hair" not in sys.argv:
         pet.build("boozy", HOW)
-    pet_hair.grow("boozy", C.locks, count=9000)
+    pet_hair.grow("boozy", C.locks, lie=C.lie, lift=C.lift)

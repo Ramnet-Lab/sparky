@@ -36,7 +36,7 @@ def paint(p, n, eyes, hollow=None, hairs=None):
         q = p - v["c"]
         a, b = q @ v["out"], q @ v["up"]
         ring = np.hypot(a / 0.0205, (b + 0.0015) / 0.0150)
-        tan = np.maximum(tan, 0.62 * ss(0.26, 0.06, np.abs(ring - 1.02) + 0.12 * rag) * ss(0.006, -0.004, b - 0.25 * a) * ((q @ v["g"]) > 0))
+        tan = np.maximum(tan, 0.45 * ss(0.24, 0.05, np.abs(ring - 1.02) + 0.12 * rag) * ss(0.006, -0.004, b - 0.25 * a) * ((q @ v["g"]) > 0))
     cheek = np.hypot((hy + 0.3690) / 0.0420, (hz - 0.7590 + 0.10 * (hy + 0.369)) / 0.0165)
     tan = np.maximum(tan, ss(1.42, 0.30, cheek + 0.75 * rag) * ss(0.016, 0.026, hx) * ss(-0.445, -0.425, hy))
     tan *= up
@@ -116,15 +116,47 @@ def fur(P, mask):
     return long * (1 - mask["ears"]) + mask["ears"] * 0.30
 
 
+def crown(P):
+    """The top of his skull between the ears, where his hair is short and lies flat."""
+    hx, hy, hz = head(P).T
+    return ss(0.800, 0.830, hz) * ss(-0.215, -0.262, hy) * ss(0.062, 0.046, np.abs(hx))
+
+
+def edge(P):
+    """The back and lower edges of his ears, where the long fringe hangs."""
+    hx, hy, hz = head(P).T
+    ax = np.abs(hx)
+    on = (hz > 0.850) * (ax > 0.036)
+    back = ss(-0.318, -0.300, hy) * ss(0.925, 0.880, hz)
+    low = ss(0.900, 0.868, hz) * ss(0.060, 0.085, ax)
+    return on * np.maximum(back, low)
+
+
 def locks(P):
     """How long his hair hangs, in m of his own size: the ruff, chest and breeches longest, a fringe on his ears, almost none on his face and the fronts of his legs."""
     hx, hy, hz = head(P).T
     ears = (hz > 0.858) & (np.abs(hx) > 0.036)
     long = 0.120 * fur(P, dict(ears=0 * hx)) ** 1.25
     face = ss(-0.300, -0.365, hy) * ss(0.706, 0.728, hz)
-    long = long * (1 - face)
+    long = long * (1 - face) * (1 - 0.68 * crown(P))
     # his ears are velvet with a fringe down the back edge, longest where they join his head
-    return np.where(ears, 0.046 * ss(0.900, 0.862, hz) * ss(-0.306, -0.290, hy), long)
+    return np.where(ears, 0.062 * edge(P) * ss(0.935, 0.862, hz), long)
+
+
+def lie(P, flow):
+    """The fringe of his ears falls out and down from them; on his crown it lies straight back."""
+    hx, hy, hz = head(P).T
+    a, b = np.clip(edge(P), 0, 1)[:, None], crown(P)[:, None]
+    side = np.sign(hx)
+    out = flow * (1 - a) + a * np.stack([0.55 * side, 0.45 + 0 * hx, -0.80 + 0 * hx], 1)
+    return out * (1 - b) + b * np.stack([0.15 * side, 1 + 0 * hx, -0.10 + 0 * hx], 1)
+
+
+def lift(P):
+    """Flat on his crown, fuller in the ruff round his neck."""
+    x, y, z = P.T
+    ruff = ss(-0.130, -0.200, y) * ss(0.46, 0.56, z) * ss(0.80, 0.70, z)
+    return (1 + 0.55 * ruff) * (1 - 0.70 * crown(P))
 
 
 def preview_eye(co, v):

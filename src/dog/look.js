@@ -11,15 +11,16 @@ class CoatLight extends StrandLightingModel {
     reflectedLight.directSpecular.addAssign(lightColor.mul(pow(nh, 70).mul(0.13).add(pow(nh, 12).mul(0.012))).mul(wet).mul(smoothstep(0, 0.2, dot(normalView, L)))); // nose, lips and the rims of his eyes
   }
 }
-class Coat extends StrandMaterial { setupLightingModel() { return new CoatLight(this.wrapAmount, this.throughAmount, this.shadeTint); } }
+class Coat extends StrandMaterial { setupLightingModel() { return new CoatLight(this.wrapAmount, this.throughAmount, this.shadeTint, this.sheen); } }
 
 /** His photographs, read against how he looks in this evening light: a golden fawn, and a mask of charcoal that still shows its hair. */
 const own = (c) => c.mul(vec3(0.95, 1.18, 1.32)).add(vec3(0.012, 0.013, 0.016));
 
 /** maps: { color, aux }, aux = shade in the folds, hair pattern, hair length (0 is bare skin).
  *  long: how long the fur on the shells is. tint: how the painted color is read. tip: where the wet nose begins, from to, along z. */
-export function makeCoat(maps, { shell = 0, shells = 1, long = 0.0052, tint = own, tip = [0.45, 0.47] } = {}) {
+export function makeCoat(maps, { shell = 0, shells = 1, long = 0.0052, tint = own, tip = [0.45, 0.47], sheen = 0 } = {}) {
   const m = new Coat(0.16, 0.05, 0.16), flow = attribute('_flow', 'vec3'), aux = texture(maps.aux, uv()), p = positionGeometry, k = float(shell / shells);
+  m.sheen = sheen;
   const nose = smoothstep(tip[0], tip[1], p.z), near = smoothstep(7, 1, positionView.z.negate()), bare = smoothstep(0.06, 0.01, aux.b);
   m.colorNode = Fn(() => {
     const strand = aux.g.sub(0.5);

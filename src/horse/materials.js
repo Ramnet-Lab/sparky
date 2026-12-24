@@ -13,8 +13,9 @@ const hairComb = property('vec3', 'hairComb'); // how far the brush has turned t
 
 /** Two-lobe strand lighting (Kajiya-Kay with shifted highlights) used by coat, mane and tail. */
 class StrandLightingModel extends THREE.PhongLightingModel {
-  constructor(wrap, through, shade) {
+  constructor(wrap, through, shade, sheen) {
     super(false);
+    this.sheen = sheen;
     this.wrap = wrap;
     this.through = through;
     this.shade = shade;
@@ -27,6 +28,10 @@ class StrandLightingModel extends THREE.PhongLightingModel {
     // pale hair is lit in the shade by light handed from strand to strand, which takes on the hair's own cream and loses the blue of the sky
     if (this.pale) soft.assign(mix(soft, diffuseColor.rgb.mul(dot(soft, bright)).div(max(dot(diffuseColor.rgb, bright), 0.02)), 0.8));
     soft.mulAssign(warmShade(diffuseColor.rgb, this.shade).mul(coatUniforms.fill));
+    if (this.sheen) { // black hair is still shiny: in the shade it is seen by the sky it mirrors, not by its color
+      const { irradiance, ambientOcclusion, reflectedLight } = builder.context, facing = clamp(dot(normalView, positionViewDirection), 0, 1), along = dot(normalize(tangentView), positionViewDirection);
+      reflectedLight.indirectSpecular.addAssign(mix(irradiance, vec3(1.06, 1.0, 0.92).mul(dot(irradiance, bright)), 0.85).mul(ambientOcclusion).mul(float(1).sub(along.mul(along)).mul(hairGloss.mul(1.6)).mul(pow(float(1).sub(facing), 3).mul(2).add(1)).mul(this.sheen / Math.PI)));
+    }
   }
 
   direct({ lightDirection, lightColor, reflectedLight }) {
@@ -68,10 +73,11 @@ class StrandMaterial extends THREE.MeshLambertNodeMaterial {
     this.shadeTint = shade;
     this.wrapAmount = wrap;
     this.throughAmount = through;
+    this.sheen = 0; // how much of the sky the hair mirrors in the shade
   }
 
   setupLightingModel() {
-    return new StrandLightingModel(this.wrapAmount, this.throughAmount, this.shadeTint);
+    return new StrandLightingModel(this.wrapAmount, this.throughAmount, this.shadeTint, this.sheen);
   }
 }
 

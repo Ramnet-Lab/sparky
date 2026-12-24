@@ -16,10 +16,11 @@ const FLUFF = {
   length(p, r, at) {
     const short = SHORT.length(p, r, at), h = at.bones.head;
     if (p.y > h.y + 0.055 && Math.abs(p.x) > 0.045) return 0.015 * (0.5 + 0.9 * r); // velvet and wisps on his ears
+    if (p.y > h.y + 0.03 && p.z > h.z - 0.05) return short; // and on top of his skull, under the few locks there
     return p.z > h.z + 0.02 && p.y > h.y - 0.06 ? short : p.y < 0.24 ? short * 1.3 : 0; // the locks cover the rest of him
   },
 };
-export const loadBoozy = (how = {}) => loadPet('boozy', { coat: { ...COAT, skin: (maps, o) => COAT.skin(maps, { long: 0.006, ...o }), eye: (e) => COAT.eye(e, { iris: 1.10, up: 0.15, hue: [0.050, 0.018, 0.007] }) }, hair: FLUFF, silk: {}, locks: 9000, scale: 0.42, ...how });
+export const loadBoozy = (how = {}) => loadPet('boozy', { coat: { ...COAT, skin: (maps, o) => COAT.skin(maps, { long: 0.006, sheen: 0.10, ...o }), eye: (e) => COAT.eye(e, { iris: 1.10, up: 0.15, hue: [0.050, 0.018, 0.007] }) }, hair: FLUFF, silk: { sheen: 0.10 }, locks: 9000, scale: 0.42, ...how });
 
 const bark = (dog) => (dog.sound.index?.sprite?.yap ? 'yap' : 'yip');
 const SOUNDS = { bark, woo: bark, whine: 'peep', grunt: 'peep', growl: 'growlet', yip: 'yip', call: () => (R() < 0.75 ? 'boozy' : 'whistle2') };

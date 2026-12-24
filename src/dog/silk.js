@@ -39,10 +39,10 @@ export function silkGeometry(buffer, count, bones) {
 }
 
 /** width: half a lock, in m of his own size. strands: how many each lock is split into. hang: how far a lock's end sinks, as a part of its length. */
-export function makeSilk(maps, { tint = (c) => c, width = 0.0085, strands = 15, hang = 0.22 } = {}) {
+export function makeSilk(maps, { tint = (c) => c, width = 0.0085, strands = 15, hang = 0.22, sheen = 0 } = {}) {
   const m = new StrandMaterial(0.24, 0.35, 0.16), lock = attribute('_lock', 'vec4'), t = lock.x, side = lock.y, id = lock.z, long = lock.w, r = hash(id.add(7)), aux = texture(maps.aux, uv());
   const sway = uniform(new THREE.Vector3()), T = varying(t), S = varying(side), R = varying(r), I = varying(id), px = varying(pixelAt(positionLocal));
-  m.side = THREE.DoubleSide;
+  m.side = THREE.DoubleSide; m.sheen = sheen;
   const across = varying(modelNormalMatrixView(facing(positionLocal, tangentLocal)));
   m.normalNode = normalize(varying(modelNormalMatrixView(normalLocal)).add(across.mul(S.mul(0.30))).add(positionViewDirection.mul(0.12)));
   m.positionNode = Fn(() => {

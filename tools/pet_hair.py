@@ -26,10 +26,12 @@ def finder(points, names):
         return lambda P: np.array([tree.find(Vector(p))[1] for p in P])
 
 
-def grow(name, length, count=9000, seed=5, shortest=0.018):
+def grow(name, length, count=9000, seed=5, shortest=0.018, lie=None, lift=None):
+    """length(P), lie(P, flow) and lift(P): how long the hair is at a place, which way it falls there if not as the skin's own, and how far it stands off (1 is usual)."""
     d = np.load(ROOT / "tmp/pets" / name / "rigged.npz")
     rng = np.random.default_rng(seed)
     co, coat = d["co"], d["mat"] == list(d["mats"]).index("coat")
+    flow = d["flow"] if lie is None else lie(co, d["flow"])
     tri, uv = d["tri"][coat], d["uv"][coat]
     a, b, c = (co[tri[:, k]] for k in range(3))
     face = np.cross(b - a, c - a)
@@ -50,18 +52,19 @@ def grow(name, length, count=9000, seed=5, shortest=0.018):
     mixed = lambda v: (v * bary[:, :, None]).sum(1)
     root, n = mixed(co[tri[pick]]), unit(mixed(nor[tri[pick]]))
     at = mixed(uv[pick])
-    lie = unit(mixed(d["flow"][tri[pick]]))
+    down = unit(mixed(flow[tri[pick]]))
     L = length(root) * rng.uniform(0.70, 1.20, count)
     layer, side = rng.random(count), rng.normal(0, 0.16, count)
     wave, phase = rng.uniform(0.03, 0.10, count), rng.random(count) * 6.3
-    across = np.cross(n, lie)
-    dirs = unit(lie + n * (0.35 + 0.30 * layer)[:, None] + across * side[:, None])
-    loft = (0.05 + 0.17 * layer) * L + 0.009
+    across = np.cross(n, down)
+    high = np.ones(count) if lift is None else lift(root)
+    dirs = unit(down + n * (high * (0.35 + 0.30 * layer))[:, None] + across * side[:, None])
+    loft = ((0.05 + 0.17 * layer) * L + 0.009) * high
     P, idx = [root - n * 0.003], [near(root)]
     for k in range(1, POINTS):
         t = k / (POINTS - 1)
         here = idx[-1]
-        on = unit(d["flow"][here] + 1e-6)
+        on = unit(flow[here] + 1e-6)
         dirs = unit(dirs * 0.62 + on * 0.38 + across * (np.sin(phase + 5.0 * t) * wave)[:, None])
         p = P[-1] + dirs * (L / (POINTS - 1))[:, None]
         for _ in range(2):  # never through the skin
@@ -70,7 +73,7 @@ def grow(name, length, count=9000, seed=5, shortest=0.018):
             least = loft * np.sin(np.pi * min(1, 0.25 + 0.62 * t))
             p = p + nor[v] * np.maximum(least - h, 0)[:, None]
             # nor standing off it like quills
-            p = p - nor[v] * np.maximum(h - least * 2.2 - 0.010, 0)[:, None] * 0.55
+            p = p - nor[v] * np.maximum(h - least * 2.2 - 0.010 * high, 0)[:, None] * 0.55
         P.append(p); idx.append(v)
     P, idx = np.stack(P, 1), np.stack(idx, 1)
     N = unit(nor[idx] * 0.65 + n[:, None] * 0.35)
@@ -100,4 +103,5 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     for m in ("bpy", "bmesh", "openvdb"):  # the shape files name them, but no shape is made here
         sys.modules.setdefault(m, types.ModuleType(m))
-    grow(sys.argv[1], importlib.import_module(f"{sys.argv[1]}_coat").locks)
+    coat = importlib.import_module(f"{sys.argv[1]}_coat")
+    grow(sys.argv[1], coat.locks, lie=getattr(coat, "lie", None), lift=getattr(coat, "lift", None))
