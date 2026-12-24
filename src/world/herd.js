@@ -602,7 +602,7 @@ export class Herd {
 
   call() {
     const s = this.sparky, dx = this.center.x - s.x, dz = this.center.z - s.z;
-    this.onCall?.(Math.hypot(dx, dz), -Math.sin(Math.atan2(dx, dz) - s.yaw)); // positive is to his right
+    this.onCall?.(Math.hypot(dx, dz), -Math.sin(Math.atan2(dx, dz) - s.yaw), this.center); // positive is to his right
   }
 
   mind(dt, stride) {
@@ -968,7 +968,7 @@ export class Herd {
       if (this.state === 'flee' && far < 90) this.heading = turnTo(this.heading + turnTo(Math.atan2(c.x - p.x, c.z - p.z) - this.heading) * Math.min(1, 0.8 * dt));
     } else this.heading = Math.atan2(sx, sz);
     c.x = x; c.z = z;
-    if (this.speed > 3 && this.clock > this.hoofAt) { this.hoofAt = this.clock + 1 / 6; this.onHooves?.(far, this.speed); }
+    if (this.speed > 3 && this.clock > this.hoofAt) { this.hoofAt = this.clock + 1 / 6; this.onHooves?.(far, this.speed, c); }
     this.write();
   }
 }

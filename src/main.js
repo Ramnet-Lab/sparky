@@ -28,6 +28,7 @@ import { Hand } from './game/hand.js';
 import { Skin } from './horse/skin.js';
 import { loadCuervo } from './dog/load.js';
 import { Cuervo } from './dog/cuervo.js';
+import { Boozy, loadBoozy } from './dog/boozy.js';
 import { Walker, dogCircles } from './game/walker.js';
 
 const $ = (id) => document.getElementById(id), root = document.documentElement;
@@ -48,6 +49,7 @@ const chosen = ask.get('quality') ?? saved('quality');
 const tier = TIERS.includes(chosen) ? chosen : TIERS.includes(saved('fits')) ? saved('fits') : guess;
 const HORSE = { low: { shells: 3, strands: 0.6, coatHairs: touch ? 40000 : 70000, small: '_half' }, medium: { shells: 6, strands: 1, coatHairs: 200000 }, high: { shells: 8, strands: 1, coatHairs: 420000 } }[tier];
 const DOG = { low: { shells: 2, hairs: touch ? 18000 : 30000, light: true }, medium: { shells: 3, hairs: 80000 }, high: { shells: 4, hairs: 160000 } }[tier];
+const SILK = { low: { hairs: touch ? 9000 : 15000, locks: touch ? 2600 : 3600 }, medium: { hairs: 40000, locks: 6000 }, high: { hairs: 70000, locks: 9000 } }[tier]; // his hair is long, so locks do most of the covering
 const SHARP = { low: touch ? 1.3 : 1.5, medium: 1.5, high: 2 }[tier];
 let ratio = ask.has('dpr') ? +ask.get('dpr') : Math.min(devicePixelRatio, SHARP);
 const topRatio = ratio;
@@ -56,7 +58,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.AgXToneMapping;
 $('view').append(renderer.domElement);
 renderer.domElement.setAttribute('role', 'img');
-renderer.domElement.setAttribute('aria-label', 'Sparky, a palomino horse, and Cuervo, a boxer, in a Texas pasture');
+renderer.domElement.setAttribute('aria-label', 'Sparky, a palomino horse, Cuervo, a boxer, and Boozy, a toy Aussie, in a Texas pasture');
 
 // ------------------------------------------------------------------ the world
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.08, 20000);
@@ -68,20 +70,20 @@ sky.setHour(HOURS[hour]);
 const terrain = new Terrain({ scene, quality: tier }), trees = new Trees({ scene, renderer, quality: tier }), grass = new Grass({ scene, quality: tier }), pools = new Water({ scene, quality: tier });
 const ground = (x, z) => height(x + origin.x, z + origin.z);
 const START = { x: 0, z: -7.2 };
-const [horse, gaits, barn, , , , index, pup] = await Promise.all([
+const [horse, gaits, barn, , , , index, pup, bear] = await Promise.all([
   loadSparky(HORSE),
   fetch(at('models/gaits.json')).then((r) => r.json()),
   makeBarn({ quality: tier }),
   sky.ready(), terrain.ready(START.x, START.z), trees.load(),
   fetch(at('models/trace.bin')).then((r) => r.arrayBuffer()).then((b) => new Uint32Array(b)),
-  loadCuervo(DOG),
+  loadCuervo(DOG), loadBoozy({ ...DOG, ...SILK }),
 ]);
-scene.add(barn.group, horse.root, pup.root);
+scene.add(barn.group, horse.root, pup.root, bear.root);
 for (const m of Object.values(horse.meshes)) if ('reflectivity' in m.material && !m.material.isMeshStandardMaterial) m.material.reflectivity = 0;
 for (const m of horse.fur) m.material.reflectivity = 0;
 coatUniforms.fill.value = 2.1;
 camera.layers.enable(UNSEEN);
-for (const m of [horse.meshes.coatHairs, ...horse.fur, pup.meshes.hairs, ...pup.fur]) m.layers.set(UNSEEN);
+for (const m of [horse.meshes.coatHairs, ...horse.fur, pup.meshes.hairs, ...pup.fur, bear.meshes.hairs, ...bear.fur]) m.layers.set(UNSEEN);
 let walker = null; // made further down, once the dogs are
 const stride = new Stride(horse, gaits, ground), sound = new Sound(), dust = new Dust(scene);
 /** What he keeps his body out of: the trunks, and her when she is on foot. While she brushes him it is she who makes room, so he can swing his rump round. */
@@ -93,14 +95,18 @@ const input = new Input(renderer.domElement, $('stick')), eye = new Eye(camera, 
 eye.blocked = (x, z, h, far) => path.clear(x, z, h, far);
 onShift((dx, dz) => eye.shift(dx, dz));
 sound.load();
+sound.self = stride.place;
+onShift((dx, dz) => sound.shift(dx, dz));
 const herd = new Herd({ scene, horse, gaits, index, ground, trees, quality: tier });
-herd.onCall = (far, pan) => sound.play('whinny', { far, pan, rate: 0.9 + Math.random() * 0.22 });
-herd.onHooves = (far, speed) => sound.herd?.(far, speed);
+herd.onCall = (far, pan, at) => sound.play('whinny', { far, pan, at, rate: 0.9 + Math.random() * 0.22 });
+herd.onHooves = (far, speed, at) => sound.herd?.(far, speed, at);
 const habits = new Habits({ stride, face: horse.face, sound, sip: (x, z) => pools.drop(x, z, 0.35) });
 const will = new Will({ stride, habits, herd, clear: (x, z, h, far) => path.clear(x, z, h, far) });
 const brush = new Brush({ scene, camera, horse, index, button: $('brush'), quality: tier });
 const dog = new Cuervo({ dog: pup, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
-dog.put(-0.5, START.z - 3.4, 0);
+const boozy = new Boozy({ dog: bear, ground, stride, camera, sound, blockers: barn.blockers, trees, pools, dust, press: (...a) => grass.press(...a) });
+const flank = Math.random() < 0.5 ? 1 : -1; // who waits on which side of Sparky
+dog.put(-0.55 * flank, START.z - 3.4 - Math.random() * 0.8, 0); boozy.put(0.6 * flank, START.z - 2.9 - Math.random() * 0.8, 0);
 const hand = new Hand({ scene, camera, skin: new Skin(pup.coat, pup.index), quality: tier });
 brush.onStroke = (b) => {
   sound.brush?.(clamp(b.speed / 1.2, 0.15, 1));
@@ -113,14 +119,14 @@ brush.onStroke = (b) => {
 
 // ------------------------------------------------------------------ the dogs, and her on foot
 /** Every dog in the game. One with a `picture` has a button to call him, the first at the bottom; one without has none. */
-const pack = [{ name: 'Cuervo', dog, pup, picture: 'cuervo.webp' }];
+const pack = [{ name: 'Cuervo', dog, pup, picture: 'cuervo.webp' }, { name: 'Boozy', dog: boozy, pup: bear, picture: 'boozy.webp' }];
 const here = () => pack.find((a) => a.dog.here)?.dog ?? null, called = () => pack.find((a) => a.dog.called)?.dog ?? null;
 walker = new Walker({ ground, blockers: barn.blockers, trees, herd, pups: () => pack.map((a) => a.dog) });
 /** Who she can lay a hand or the brush on. */
 const sparky = { skin: brush.skin, eyes: eyesOf(horse.meshes.coat.skeleton, [1, -1].map((side) => ['DEF-head', [side * 0.0785, 1.6135, 1.2275], 0.038])), sim: horse.sim, horse: true, circles: () => herd.ghost.c, speed: () => stride.speed, place: () => stride.place, open: () => !walker.on || walker.gap(herd.ghost.c) < 2.2 && stride.speed < 0.3 };
 const beasts = [sparky, ...pack.map((a) => {
   const c = [], circles = () => dogCircles(a.dog, c);
-  return { skin: a.dog === dog ? hand.skin : new Skin(a.pup.coat, a.pup.index), dog: a.dog, eyes: eyesOf(a.pup.coat.skeleton, a.pup.eyes.map((e) => ['head', e.c, 0.014])), circles, speed: () => a.dog.speed, place: () => a.dog.place, open: () => a.dog.speed < 0.5 && (walker.on ? walker.gap(circles()) < 2.2 : stride.speed < 0.3 && camera.position.distanceTo(a.dog.place) < 6.5) };
+  return { skin: a.dog === dog ? hand.skin : new Skin(a.pup.coat, a.pup.index), dog: a.dog, eyes: eyesOf(a.pup.coat.skeleton, a.pup.eyes.map((e) => ['head', e.c, 0.014 * a.pup.scale])), circles, speed: () => a.dog.speed, place: () => a.dog.place, open: () => a.dog.speed < 0.5 && (walker.on ? walker.gap(circles()) < 2.2 : stride.speed < 0.3 && camera.position.distanceTo(a.dog.place) < 6.5) };
 })];
 brush.animals = beasts; brush.animal = sparky;
 const brushingHim = () => brush.held && brush.animal === sparky;
@@ -135,16 +141,15 @@ for (const a of pack) {
 const reins = () => (walker.on ? 0 : input.size);
 
 stride.onHoof = (leg) => {
-  const wx = leg.at.x + origin.x, wz = leg.at.z + origin.z, depth = water(wx, wz), pan = clamp(Math.sin((walker.on ? walker.yaw : eye.yaw) - stride.yaw) * 0.25, -1, 1);
-  const loud = walker.on ? clamp(4 / Math.hypot(leg.at.x - walker.place.x, leg.at.z - walker.place.z), 0.1, 1) : 1; // fainter the farther she has walked from him
+  const wx = leg.at.x + origin.x, wz = leg.at.z + origin.z, depth = water(wx, wz);
   if (depth > 0.01) {
     pools.drop(leg.at.x, leg.at.z, clamp(0.3 + stride.speed * 0.25, 0, 1.2));
-    sound.hoof({ surface: 'water', depth, strength: loud * clamp(0.3 + stride.speed * 0.1, 0, 1), speed: stride.speed, fore: !leg.k, pan });
+    sound.hoof({ surface: 'water', depth, strength: clamp(0.3 + stride.speed * 0.1, 0, 1), speed: stride.speed, fore: !leg.k, at: stride.place });
     dust.splash(leg.at, leg.at.y + depth, stride.speed, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
     return;
   }
   const dirt = bare(wx, wz) > 0.5 || (Math.abs(wx) < 6.5 && wz < 0 && wz > -20);
-  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: loud * clamp(0.25 + stride.speed * 0.065, 0, 1), speed: stride.speed, fore: !leg.k, pan });
+  sound.hoof({ surface: dirt ? 'dirt' : 'grass', strength: clamp(0.25 + stride.speed * 0.065, 0, 1), speed: stride.speed, fore: !leg.k, at: stride.place });
   if (damp(wx, wz) < 0.05 && stride.speed > (dirt ? 1 : 5)) dust.kick(leg.at, stride.speed, dirt ? 1 : 0, { x: Math.sin(stride.yaw), z: Math.cos(stride.yaw) });
 };
 
@@ -152,11 +157,12 @@ stride.onHoof = (leg) => {
 let post = makePost(renderer, scene, camera, tier);
 const traced = gpu && tier === 'high' && ask.get('rays') !== '0'
   ? new Traced({ renderer, scene, camera, horse, dog: pup, sky, sun: sky.sun, barn: barn.group, index }) : null;
-const hairs = horse.meshes.coatHairs.geometry.instanceCount, fuzz = pup.meshes.hairs.geometry.instanceCount;
+const hairs = horse.meshes.coatHairs.geometry.instanceCount;
+for (const a of pack) a.fuzz = a.pup.meshes.hairs.geometry.instanceCount;
 function draw() {
   const near = camera.position.distanceTo(share.horse.value) - 1.2; // from farther off fewer single hairs can be told apart
   horse.meshes.coatHairs.geometry.instanceCount = Math.round(hairs * clamp(2.2 / Math.max(near, 0.1), 0.18, 1));
-  for (const { dog: d, pup: body } of pack) {
+  for (const { dog: d, pup: body, fuzz } of pack) {
     const off = camera.position.distanceTo(d.place);
     body.meshes.hairs.geometry.instanceCount = Math.round(fuzz * clamp(1.6 / Math.max(off - 0.4, 0.1), 0.2, 1)); body.meshes.hairs.visible = off < 9;
     for (const m of body.fur) m.visible = off < 4;
@@ -199,7 +205,10 @@ function go() {
   $('go').textContent = 'Go!';
   $('go').classList.add('on');
   setTimeout(() => $('go').classList.remove('on'), 2300);
-  for (const a of pack) a.dog.begin('zoom', 7); // out of the barn like a shot
+  for (const a of pack) { // out of the barn, each with an idea of his own, and never the same one twice running
+    const had = saved(`first-${a.name}`), ways = a.dog.firsts().filter((w) => w !== had), way = ways[Math.floor(Math.random() * ways.length)];
+    saved(`first-${a.name}`, way); a.dog.begin(way, a.dog.lasts()[way] ?? 7 + Math.random() * 4);
+  }
   quiet = 0;
   setTimeout(() => { if (!brush.held && !walker.on) lesson.start(!saved('rode')); }, 350);
 }
@@ -262,7 +271,7 @@ function own(dt) { // returns [speed, course] while he is on his own, or null
 }
 
 // ------------------------------------------------------------------ the brush: he loves it, and his rump most of all
-const groom = { t: 0, next: 14, rump: 0, from: 0, round: 0, near: 0, calm: 0 };
+const groom = { t: 0, next: 14, rump: 0, felt: -9, set: false, look: 1, round: 0, near: 0, calm: 0 };
 /** He can be brushed only where a hand can reach him: standing, and close by. On foot, so can a dog. */
 const reachable = () => opening.go && !paused && (walker.on ? beasts.some((a) => a.open()) : !input.size && stride.speed < 0.3 && !called() && camera.position.distanceTo(stride.place) < 8);
 brush.allowed = () => reachable();
@@ -276,7 +285,7 @@ function brushing(dt) { // the brush comes out when he has come to a stand, and 
 }
 function grooming(dt) { // returns the way he wants to stand, or null
   brushing(dt);
-  if (!brushingHim()) { stride.snug = 0; if (groom.t) { groom.t = groom.rump = groom.round = groom.near = 0; stride.graze = 0; stride.glance = 0; } return null; }
+  if (!brushingHim()) { stride.snug = 0; if (groom.t) { groom.t = groom.rump = groom.round = groom.near = 0; groom.felt = -9; stride.graze = 0; stride.glance = 0; } return null; }
   if (!groom.t) { brush.resetSides(); groom.next = 9 + Math.random() * 6; habits.set('none'); lesson.end(false); }
   groom.t += dt;
   const to = Math.atan2(camera.position.x - stride.place.x, camera.position.z - stride.place.z), off = near(to - stride.yaw);
@@ -296,16 +305,18 @@ function grooming(dt) { // returns the way he wants to stand, or null
     groom.round = 0; brush.resetSides(); groom.next = groom.t + 14 + Math.random() * 10;
     return null;
   }
-  if (groom.rump > 0) {
-    groom.rump -= dt;
-    if (groom.rump <= 0) groom.next = groom.t + 14 + Math.random() * 12;
-    stride.graze = 0.12 * habits.joy * (1 - habits.itch); stride.glance = 0.45 * Math.sign(off); // looking back at you: well?
-    return groom.course;
+  if (groom.rump > 0) { // straight at her, and there he stays for as long as she keeps scratching
+    const wrong = near(to + Math.PI - stride.yaw);
+    if (Math.abs(wrong) < 0.06) groom.set = true; else if (Math.abs(wrong) > 0.5) groom.set = false;
+    if (groom.t > groom.felt + 1.2) groom.rump -= dt;
+    if (groom.rump <= 0) { groom.next = groom.t + 24 + Math.random() * 16; brush.resetSides(); }
+    stride.graze = 0.12 * habits.joy * (1 - habits.itch); stride.glance = 0.45 * groom.look; // looking back at you: well?
+    return groom.set ? null : stride.yaw + wrong;
   }
   stride.graze = 0.3 * habits.joy * (1 - habits.itch); stride.glance = clamp(off * 0.25, -0.35, 0.35);
   if (groom.t > groom.next) {
-    if (Math.abs(off) > 2.2) { groom.next = groom.t + 10; return null; } // she is already behind him
-    groom.course = to + Math.PI + 0.5 * Math.sign(off || 1); groom.rump = 24;
+    groom.look = Math.sign(off || 1); groom.set = false; groom.rump = 14;
+    if (Math.abs(off) > 2.9) return null; // she is already behind him
     habits.say(Math.random() < 0.5 ? 'nicker' : 'snort');
     if (!saved('rump')) { saved('rump', '1'); note('He wants his butt brushed', 3200); }
   }
@@ -404,6 +415,7 @@ input.onKey = (e) => {
   else if (code === 'KeyQ') call('whinny');
   else if (code === 'KeyB') $('brush').click();
   else if (code === 'KeyK') whistle();
+  else if (code === 'KeyJ') whistle(pack[1]);
   else if (code === 'Pat' && opening.go && !paused && !brush.held && !walker.on && stride.speed < 2.5) call(Math.random() < 0.6 ? 'nicker' : 'snort');
 };
 // ------------------------------------------------------------------ the dogs: whistle for one, and rub him
@@ -449,6 +461,7 @@ function pet(x, y, kind) {
 }
 hand.onStroke = (h) => {
   if (petting.dog) return petting.dog.rub(h);
+  if (partOf(h.rest) === 'rump') groom.felt = groom.t;
   habits.stroke({ part: partOf(h.rest), speed: h.speed });
   sound.rub(clamp(h.speed / 0.8, 0.15, 1));
 };
@@ -540,7 +553,7 @@ function step(dt) {
   mind(dt);
   habits.update(dt, { effort: clamp((stride.speed - 3) / 9 + will.puff * 0.6, 0, 1), gone: !opening.go });
   stride.update(dt, speed, course);
-  for (const a of pack) a.dog.update(dt);
+  for (const a of pack) { a.dog.update(dt); a.pup.sway?.update(dt, a.dog.place, a.dog.body.yaw, a.pup.scale, horse.sim.wind); }
   share.time.value = clock;
   const p = stride.place, breeze = 0.95 + 0.35 * Math.sin(clock * 0.31) + 0.2 * Math.sin(clock * 0.83 + 1);
   share.gust.value = breeze;
@@ -605,6 +618,7 @@ function frame(dt) {
   trees.update(p.x, p.z, camera);
   pools.update(p.x, p.z);
   const wx = p.x + origin.x, wz = p.z + origin.z, near1 = pools.close;
+  sound.listen(camera);
   sound.update(dt, { pond: near1?.pond ? clamp(1 - (near1.far - near1.pond.r) / 45, 0, 1) : 0, speed: paused ? 0 : stride.speed, effort: clamp((stride.speed - 2) / 10, 0, 1), gust: share.gust.value, woods: woods(wx, wz), indoors: Math.abs(wx) < 6.5 && wz < 0 && wz > -20 ? 1 : 0, gait: paused ? 'stand' : stride.gait });
 }
 /** Keeps the picture smooth: sharpness gives way first, and a device that still struggles starts lighter next time. */
@@ -622,7 +636,7 @@ function balance(ms) {
 }
 pulse.calm = 0;
 
-window.sparky = { THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
 let last = performance.now(), shown = 0;
 // one full round behind the loading page, so nothing is built while she watches

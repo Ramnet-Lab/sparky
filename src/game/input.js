@@ -118,7 +118,7 @@ export class Input {
       if (cut(rx) || cut(ry)) { this.use('pad'); this.look.x += cut(rx) * dt * 2.4; this.look.y += cut(ry) * dt * 1.6; }
       pad.buttons.forEach((b, i) => {
         const key = `${pad.index}:${i}`;
-        if (b.pressed && !this.pads[key]) { this.brand = /054c|sony|dualsense|dualshock|playstation/i.test(pad.id) ? '\u25cb' : 'B'; this.use('pad'); if (!this.onPad?.(i)) this.onKey?.({ code: { 0: 'Pat', 2: 'KeyQ', 3: 'KeyC', 1: 'KeyK', 4: 'KeyB', 8: 'KeyP', 9: 'Escape' }[i] }); }
+        if (b.pressed && !this.pads[key]) { this.brand = /054c|sony|dualsense|dualshock|playstation/i.test(pad.id) ? '\u25cb' : 'B'; this.use('pad'); if (!this.onPad?.(i)) this.onKey?.({ code: { 0: 'Pat', 2: 'KeyQ', 3: 'KeyC', 1: 'KeyK', 4: 'KeyB', 5: 'KeyJ', 8: 'KeyP', 9: 'Escape' }[i] }); }
         this.pads[key] = b.pressed;
       });
     }

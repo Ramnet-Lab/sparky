@@ -16,17 +16,18 @@ class Coat extends StrandMaterial { setupLightingModel() { return new CoatLight(
 /** His photographs, read against how he looks in this evening light: a golden fawn, and a mask of charcoal that still shows its hair. */
 const own = (c) => c.mul(vec3(0.97, 1.13, 1.16)).add(vec3(0.0115, 0.0105, 0.0100));
 
-/** maps: { color, aux }, aux = shade in the folds, hair pattern, hair length (0 is bare skin). */
-export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
+/** maps: { color, aux }, aux = shade in the folds, hair pattern, hair length (0 is bare skin).
+ *  long: how long the fur on the shells is. tint: how the painted color is read. tip: where the wet nose begins, from to, along z. */
+export function makeCoat(maps, { shell = 0, shells = 1, long = 0.0052, tint = own, tip = [0.45, 0.47] } = {}) {
   const m = new Coat(0.16, 0.05, 0.16), flow = attribute('_flow', 'vec3'), aux = texture(maps.aux, uv()), p = positionGeometry, k = float(shell / shells);
-  const nose = smoothstep(0.45, 0.47, p.z), near = smoothstep(7, 1, positionView.z.negate()), bare = smoothstep(0.06, 0.01, aux.b);
+  const nose = smoothstep(tip[0], tip[1], p.z), near = smoothstep(7, 1, positionView.z.negate()), bare = smoothstep(0.06, 0.01, aux.b);
   m.colorNode = Fn(() => {
     const strand = aux.g.sub(0.5);
     hairShift.assign(strand.mul(0.5));
     hairGloss.assign(aux.r.mul(strand.mul(1.2).add(0.8)).mul(0.62).mul(float(1).sub(bare)));
     hairThin.assign(shell ? 0.4 : 0);
     wet.assign(shell ? 0 : bare.mul(aux.r).mul(nose.mul(0.88).add(0.12)).mul(mix(float(0.6), smoothstep(0.75, 0.25, mx_worley_noise_float(p.mul(430))), near)));
-    const c = own(texture(maps.color, uv()).rgb).mul(strand.mul(mix(0.05, 0.22, near)).add(1)).toVar();
+    const c = tint(texture(maps.color, uv()).rgb).mul(strand.mul(mix(0.05, 0.22, near)).add(1)).toVar();
     if (shell) c.mulAssign(k.mul(0.24).add(0.84));
     else { // the nose is pebbled like leather
       const pebble = mx_worley_noise_float(p.mul(430));
@@ -36,7 +37,7 @@ export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
   })();
   m.aoNode = aux.r;
   if (shell) {
-    const len = float(0.0052).mul(aux.b).mul(smoothstep(3.6, 1.8, positionView.z.negate()));
+    const len = float(long).mul(aux.b).mul(smoothstep(3.6, 1.8, positionView.z.negate()));
     m.positionNode = positionLocal.add(normalLocal.mul(len.mul(k).mul(0.8)).add(flow.mul(len).mul(k.mul(k)).mul(1.25)));
     const cell = p.mul(980), id = hash(dot(floor(cell), vec3(1, 157, 113))), d = fract(cell).sub(0.5).length();
     m.opacityNode = smoothstep(k.mul(0.62), k.mul(0.62).sub(0.25), d.sub(id.mul(0.35))).mul(smoothstep(0.03, 0.12, aux.b));
@@ -45,29 +46,29 @@ export function makeCoat(maps, { shell = 0, shells = 1 } = {}) {
   return m;
 }
 
-/** Single short hairs, each the color of the skin it grows from. */
-export function makeHairs(maps) {
+/** Single short hairs, each the color of the skin it grows from. size: how big the animal is shown, so they are dropped at the right distance. */
+export function makeHairs(maps, { tint = own, size = 1 } = {}) {
   const m = new StrandMaterial(0.16, 0.12, 0.16), corner = attribute('_corner', 'vec2'), info = attribute('_coat', 'vec2'), t = corner.x, r = info.y, aux = texture(maps.aux, uv());
   m.side = THREE.DoubleSide;
   m.normalNode = normalize(varying(modelNormalMatrixView(normalLocal)).add(positionViewDirection.mul(0.4)));
   m.positionNode = Fn(() => {
-    const away = eyeAt().sub(positionLocal).length(), len = info.x.mul(smoothstep(3.4, 1.9, away)), half = pixelAt(positionLocal).mul(0.40).max(0.00013).mul(smoothstep(3.4, 2.6, away));
+    const away = eyeAt().sub(positionLocal).length().mul(size), len = info.x.mul(smoothstep(3.4, 1.9, away)), half = pixelAt(positionLocal).mul(0.40).max(0.00013).mul(smoothstep(3.4, 2.6, away));
     return positionLocal.add(tangentLocal.mul(0.95).add(normalLocal.mul(r.mul(0.24).add(0.16))).mul(len).mul(t)).add(facing(positionLocal, tangentLocal).mul(corner.y.mul(half)));
   })();
   m.colorNode = Fn(() => {
     hairShift.assign(r.sub(0.5).mul(0.4)); hairGloss.assign(aux.r.mul(0.5)); hairThin.assign(0.5);
-    const c = own(texture(maps.color, uv()).rgb).toVar();
+    const c = tint(texture(maps.color, uv()).rgb).toVar();
     return c.mul(varying(t).mul(0.24).add(0.84)).mul(mix(r.mul(0.46).add(0.78), r.mul(0.14).add(0.95), smoothstep(0.35, 0.75, c.g)));
   })();
   m.aoNode = aux.r;
   return m;
 }
 
-/** Big dark brown eyes: a round pupil, a black rim, a little white where he looks away from. eyes: [{ c, g }] left, right. */
-export function makeEye(eyes) {
+/** Big dark brown eyes: a round pupil, a black rim, a little white where he looks away from. eyes: [{ c, g }] left, right. iris: above 1, less white shows. */
+export function makeEye(eyes, { iris: wide = 1 } = {}) {
   const m = new THREE.MeshPhongNodeMaterial({ shininess: 500, specular: 0xb0b0b0 }), p = positionGeometry, left = p.x.greaterThan(0);
   const c = select(left, vec3(...eyes[0].c), vec3(...eyes[1].c)), g = select(left, vec3(...eyes[0].g), vec3(...eyes[1].g)), s = select(left, vec3(...eyes[0].out), vec3(...eyes[1].out)), t = select(left, vec3(...eyes[0].up), vec3(...eyes[1].up));
-  const d = normalize(p.sub(c)), u = dot(d, s), v = dot(d, t), r = vec2(u, v).length(), front = dot(d, g);
+  const d = normalize(p.sub(c)), u = dot(d, s), v = dot(d, t), r = vec2(u, v).length().div(wide), front = dot(d, g);
   const streak = mx_noise_float(vec2(atan(v, u).mul(8), r.mul(6))).mul(0.25).add(1);
   const iris = mix(vec3(0.016, 0.006, 0.003), vec3(0.062, 0.021, 0.007), smoothstep(0.30, -0.62, v).mul(smoothstep(0.30, 0.62, r))).mul(streak);
   const white = mix(vec3(0.42, 0.35, 0.31), vec3(0.30, 0.13, 0.10), smoothstep(0.88, 1.0, r));

@@ -13,10 +13,31 @@ const VOICE = { snort: [0.6, 1], whinny: [0.75, 1], nicker: [0.8, 1], shake: [0.
 const DOG = { bark: [0.6, 1], woo: [0.65, 1], whine: [0.75, 1], grunt: [0.65, 1], sniff: [0.55, 1], flap: [0.6, 1], lap: [0.6, 1], sneeze: [0.55, 1], jingle: [0.45, 1], paw: [0.7, 1] };
 Object.assign(DOG, { peep: [0.45, 1], yip: [0.55, 1], growlet: [0.6, 1] }); // the little one
 Object.assign(VOICE, DOG, { whistle: [0.55, 1], whistle2: [0.55, 1], wootsie: [0.8, 1], meow: [0.6, 1], hiss: [0.5, 1], chirp: [0.55, 1] });
+Object.assign(DOG, { woof: [0.6, 1], whimper: [0.65, 1], yawl: [0.65, 1], nose: [0.55, 1], snore: [0.55, 1], huff: [0.6, 1], yap: [0.55, 1] });
+Object.assign(VOICE, DOG);
+// his own voice and mouth: they come from sound.self when no place is given
+const SPARKY = new Set(['snort', 'whinny', 'nicker', 'shake', 'sigh', 'yawn', 'sip', 'tear', 'chew']);
+// how loud at d meters: voices and hooves, then the quieter things that carry less
+const CARRY = (d) => (d <= 7 ? 1 : d <= 40 ? (1 + (d - 7) / 11) ** -1.6 : 0.109 * (40 / d) ** 0.35);
+const PAW = (d) => 1 / (1 + Math.max(0, d - 1.5) / 8), PANT = (d) => 1 / (1 + Math.max(0, d - 1.5) / 6), PURR = (d) => 1 / (1 + Math.max(0, d - 1.5) / 3);
+const HEARD = 12; // placed voices, built once
 const DOG_VOICES = 3; // most dog sounds at once; paws, panting and rubbing have their own limits
 const STEP = 0.015; // loudness envelope step, seconds
-const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.45, woo: 0.9, whine: 0.6, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, wootsie: 2.5, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
+const TYPICAL = { snort: 0.5, whinny: 2, nicker: 0.9, shake: 2.1, door: 2.35, sigh: 0.75, yawn: 2, sip: 0.5, tear: 0.36, chew: 0.42, whistle: 0.85, bark: 0.35, woo: 0.9, whine: 1.4, woof: 0.32, whimper: 0.7, yawl: 1.5, nose: 1.5, snore: 0.65, huff: 0.2, yap: 0.17, grunt: 0.6, sniff: 0.7, flap: 1, lap: 0.66, sneeze: 0.42, jingle: 0.25, paw: 0.1, wootsie: 2.5, whistle2: 1.15, peep: 0.42, yip: 0.22, growlet: 0.7, meow: 0.63, hiss: 0.9, chirp: 0.4 }; // for when nothing has loaded
 const HERD_LEVEL = [0.14, 0.24, 0.38]; // three fixed loudnesses, so a distant beat needs no node of its own
+
+/** Three seconds of pink noise, its loudness wandering slowly as hair gives under a palm, joined end to end. */
+function hush(c) {
+  const n = c.sampleRate * 3, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0), join = Math.round(c.sampleRate * 0.2), raw = new Float32Array(n + join);
+  let x = 0, y = 0, z = 0, slow = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const w = Math.random() * 2 - 1;
+    x = 0.997 * x + w * 0.03; y = 0.963 * y + w * 0.075; z = 0.57 * z + w * 0.21; slow += (Math.random() * 2 - 1) * 0.004 - slow * 0.0004;
+    raw[i] = (x + y + z) * (0.75 + 0.25 * Math.tanh(slow * 6));
+  }
+  for (let i = 0; i < n; i++) { const k = i < join ? i / join : 1; d[i] = raw[i] * Math.sqrt(k) + (i < join ? raw[n + i] * Math.sqrt(1 - k) : 0); }
+  return b;
+}
 
 export class Sound {
   constructor() {
@@ -48,7 +69,6 @@ export class Sound {
     this._herdAt = 0;
     this._comb = null; // { source, out, soft } while the brush is in use
     this._combEnd = 0;
-    this._rubAt = 0;
     this._dogEnds = []; // when each sounding dog voice finishes
     this._pant = null; // { out, side, on } once he first pants
     this._pantAt = 0;
@@ -57,6 +77,89 @@ export class Sound {
     this._purrSet = 0;
     this._pawAt = 0;
     this._jingleAt = 0;
+    this.self = null; // where Sparky is, a live point
+    this._ear = null; // the listener: position, right and forward
+    this._placed = []; // voices that follow a point
+    this._herd = null;
+  }
+
+  /** Call once a frame with the camera. */
+  listen(camera) {
+    camera.updateMatrixWorld?.();
+    const e = camera.matrixWorld.elements;
+    const ear = (this._ear ??= {});
+    ear.x = e[12]; ear.y = e[13]; ear.z = e[14];
+    ear.rx = e[0]; ear.ry = e[1]; ear.rz = e[2];
+    ear.fx = -e[8]; ear.fy = -e[9]; ear.fz = -e[10];
+  }
+
+  /** The world's origin moved. */
+  shift(dx, dz) {
+    if (this._ear) { this._ear.x += dx; this._ear.z += dz; }
+  }
+
+  /** Where a point (or a function giving one) is to the listener: meters away, pan -0.9..0.9, dull 0..1. */
+  place(point, out = {}) {
+    const p = typeof point === 'function' ? point() : point, ear = this._ear;
+    out.far = 0; out.pan = 0; out.dull = 0;
+    if (!p || !ear || !Number.isFinite(p.x + p.z)) return out;
+    const x = p.x - ear.x, y = p.y === undefined ? 0 : p.y - ear.y, z = p.z - ear.z, far = Math.hypot(x, y, z);
+    out.far = far;
+    out.pan = clamp((x * ear.rx + y * ear.ry + z * ear.rz) / Math.max(2, far), -1, 1) * 0.9;
+    const behind = clamp(-(x * ear.fx + y * ear.fy + z * ear.fz) / Math.max(3, far), 0, 1);
+    const air = 16000 / (1 + Math.max(0, far - 8) / 6); // air takes the treble first
+    const cut = Math.max(900, Math.min(18000, far > 8 ? air : 18000)) * (1 - 0.75 * behind);
+    out.dull = clamp(Math.log(18000 / cut) / Math.log(20), 0, 1);
+    return out;
+  }
+
+  _makeVoice() {
+    const c = this.ctx, gain = c.createGain(), tone = c.createBiquadFilter(), pan = c.createStereoPanner ? c.createStereoPanner() : null, wet = c.createGain();
+    tone.type = 'lowpass'; tone.Q.value = -3; tone.frequency.value = 16000; wet.gain.value = 0;
+    gain.connect(tone);
+    if (pan) tone.connect(pan);
+    (pan || tone).connect(wet);
+    wet.connect(this.echo);
+    return { in: gain, tone, pan, out: pan || tone, wet, key: null, bus: null, curve: CARRY, level: 1, until: 0, at: {} };
+  }
+
+  /** The placed voice for this point and bus, held for that many seconds more. */
+  _voice(key, bus, seconds, curve = CARRY) {
+    const now = this.ctx.currentTime;
+    let v = null, spare = this._placed[0];
+    for (const x of this._placed) {
+      if (x.key === key && x.bus === bus && x.curve === curve) { v = x; break; }
+      if (x.until < spare.until) spare = x;
+    }
+    const fresh = !v;
+    if (fresh) {
+      v = spare;
+      v.key = key; v.curve = curve;
+      if (v.bus !== bus) { if (v.bus) v.out.disconnect(v.bus); v.out.connect(bus); v.bus = bus; }
+    }
+    v.until = Math.max(fresh ? 0 : v.until, now + seconds);
+    this._aim(v, fresh);
+    return v;
+  }
+
+  /** Moves a voice to where its point is now: at once when it is newly taken, else smoothly. */
+  _aim(v, jump = false) {
+    const now = this.ctx.currentTime, at = this.place(v.key, v.at);
+    const set = (param, value) => {
+      if (jump) { param.cancelScheduledValues(now); param.setValueAtTime(value, now); } else param.setTargetAtTime(value, now, 0.05);
+    };
+    const loud = v.level * v.curve(at.far);
+    set(v.in.gain, loud);
+    set(v.tone.frequency, Math.min(this.ctx.sampleRate / 2, 18000 * 0.05 ** at.dull));
+    if (v.pan) set(v.pan.pan, at.pan);
+    set(v.wet.gain, clamp((at.far - 8) / 90, 0, 0.3));
+  }
+
+  _track() {
+    const now = this.ctx.currentTime;
+    for (const v of this._placed) if (v.key && v.until > now) this._aim(v);
+    const h = this._herd;
+    if (h && h.key && h.until > now) this._aim(h);
   }
 
   /** Fetches and decodes. Never throws: a missing file only leaves that sound out. */
@@ -90,6 +193,11 @@ export class Sound {
       for (const [name, list] of Object.entries(more.sprite)) this.index.sprite[name] = list.map(([from, length]) => [from + lead, length, 'friends']);
       Object.assign(this.index.loops, more.loops);
     } catch { /* silent without them */ }
+    await audio('dogs');
+    if (this.buffers.dogs) {
+      const lead = this._lead(this.buffers.dogs);
+      for (const list of Object.values(this.index.sprite)) for (const t of list) if (t[2] === 'dogs') t[0] += lead;
+    }
   }
 
   /** AAC decoders disagree about leading padding, so it is measured from the click. */
@@ -178,9 +286,21 @@ export class Sound {
     // fixed voices, so a footfall only has to make its source
     for (let i = 0; i < 12; i++) {
       const g = gain(0), p = c.createStereoPanner ? c.createStereoPanner() : null;
-      if (p) g.connect(p);
-      this._voices.push({ g, p, bus: null });
+      this._voices.push({ g, p, to: null });
     }
+
+    // a soft slap or two back off the land, for what is far off
+    this.echo = c.createDelay(0.5);
+    this.echo.delayTime.value = 0.14;
+    const dim = filter('lowpass', 2400, this.muffle), again = gain(0.3, this.echo);
+    this.echo.connect(dim);
+    dim.connect(again);
+    this._placed = Array.from({ length: HEARD }, () => this._makeVoice());
+    this._herd = this._makeVoice();
+    this._herd.out.connect(this.muffle);
+    this._herd.bus = this.muffle;
+    this._herd.level = HERD_LEVEL[2];
+    this._herdLow = filter('lowpass', 900, this._herd.in);
   }
 
   /** Echo of a small plank room: a few close slaps and a short woody tail. */
@@ -243,7 +363,8 @@ export class Sound {
     do i = (Math.random() * list.length) | 0;
     while (list.length > 2 && (i === used[0] || i === used[1]));
     used[1] = used[0]; used[0] = i;
-    return list[i];
+    const take = list[i];
+    return take[2] && !this.buffers[take[2]] ? null : take; // its file is not here yet
   }
 
   _source(take, rate, when, to) {
@@ -262,33 +383,36 @@ export class Sound {
   }
 
   /** A one-off with its own level and place. */
-  _shot(name, level, pan, rate, bus, when = this.ctx.currentTime) {
+  _shot(name, level, pan, rate, bus, when = this.ctx.currentTime, at = null, curve = CARRY) {
     const take = this._take(name);
     if (!take) return;
     const c = this.ctx, g = c.createGain();
     g.gain.value = level;
     let end = g;
-    if (c.createStereoPanner) { end = c.createStereoPanner(); end.pan.value = pan; g.connect(end); }
-    end.connect(bus);
+    if (at) g.connect(this._voice(at, bus, when - c.currentTime + take[1] / rate, curve).in);
+    else {
+      if (c.createStereoPanner) { end = c.createStereoPanner(); end.pan.value = pan; g.connect(end); }
+      end.connect(bus);
+    }
     this._source(take, rate, when, g).onended = () => { g.disconnect(); end.disconnect(); };
   }
 
   /** One footfall; surface 'water' splashes, and depth (meters) makes it heavier. */
-  hoof({ surface = 'grass', strength = 0.5, speed = 0, fore = true, pan = 0, depth = 0.1 } = {}) {
+  hoof({ surface = 'grass', strength = 0.5, speed = 0, fore = true, pan = 0, depth = 0.1, at = null } = {}) {
     if (!this._live()) return;
-    if (surface === 'water' && this.index.sprite.splash) return this._wade(clamp(strength, 0, 1), speed, fore, clamp(pan, -1, 1), clamp(depth / 0.35, 0, 1));
+    if (surface === 'water' && this.index.sprite.splash) return this._wade(clamp(strength, 0, 1), speed, fore, clamp(pan, -1, 1), clamp(depth / 0.35, 0, 1), at);
     const kind = this.index.sprite[surface] ? surface : 'grass', take = this._take(kind);
     if (!take) return;
     const now = this.ctx.currentTime, pace = clamp(speed / 12, 0, 1), hard = clamp(strength, 0, 1);
     const level = HOOF[kind] * (0.4 + 0.6 * hard) * (0.6 + 0.4 * pace) * (fore ? 1 : 0.74) * between(0.88, 1.12);
     const rate = (1.07 - 0.2 * pace) * between(0.95, 1.05) * (fore ? 1 : 0.95); // heavier and deeper the faster he goes
-    this._fall(take, level, rate, pan, fore ? this.hoofBus : this.hindBus, now);
+    this._fall(take, level, rate, pan, fore ? this.hoofBus : this.hindBus, now, at);
 
     const [stir, much] = LOOSE[kind] ?? [];
     if (stir && this.index.sprite[stir]) { // the ground gives a moment after the strike; at speed the hoof also throws some of it up behind
       const side = clamp(pan, -1, 1) * 0.7, loud = level * much;
-      this._shot(stir, loud * between(0.45, 1), side, between(0.85, 1.12), this.hoofBus, now + between(0.012, 0.03));
-      if (speed > 3) this._shot(stir, loud * (0.25 + 0.55 * pace) * between(0.5, 1), side, between(1, 1.3), this.hoofBus, now + between(0.075, 0.13));
+      this._shot(stir, loud * between(0.45, 1), side, between(0.85, 1.12), this.hoofBus, now + between(0.012, 0.03), at);
+      if (speed > 3) this._shot(stir, loud * (0.25 + 0.55 * pace) * between(0.5, 1), side, between(1, 1.3), this.hoofBus, now + between(0.075, 0.13), at);
     }
 
     if (speed > 7) { // weight in the ground: a slowed footfall, only its low end
@@ -296,7 +420,7 @@ export class Sound {
       if (low) {
         const g = this.ctx.createGain();
         g.gain.value = level * clamp((speed - 7) / 4, 0, 1) * 0.7;
-        g.connect(this.thumpBus);
+        g.connect(at ? this._voice(at, this.thumpBus, take[1] * 2).in : this.thumpBus);
         this._source(low, 0.55, now, g).onended = () => g.disconnect();
       }
     }
@@ -305,11 +429,16 @@ export class Sound {
   }
 
   /** Plays a footfall on the next of the fixed voices. */
-  _fall(take, level, rate, pan, bus, now) {
+  _fall(take, level, rate, pan, bus, now, at = null) {
     const v = this._voices[this._next];
     this._next = (this._next + 1) % this._voices.length;
-    const out = v.p || v.g;
-    if (v.bus !== bus) { out.disconnect(); out.connect(bus); v.bus = bus; }
+    const to = at ? this._voice(at, bus, take[1] / rate).in : bus;
+    if (v.to !== to) {
+      v.g.disconnect();
+      if (at || !v.p) v.g.connect(to); // a placed voice does its own panning
+      else { v.g.connect(v.p); v.p.disconnect(); v.p.connect(to); }
+      v.to = to;
+    }
     v.g.gain.cancelScheduledValues(now);
     v.g.gain.setValueAtTime(level, now);
     if (v.p) v.p.pan.setValueAtTime(clamp(pan, -1, 1) * 0.7, now);
@@ -318,17 +447,17 @@ export class Sound {
   }
 
   /** The splash takes run from light to heavy, so how hard and deep he steps picks along them. */
-  _wade(hard, speed, fore, pan, deep) {
+  _wade(hard, speed, fore, pan, deep, at) {
     const list = this.index.sprite.splash, now = this.ctx.currentTime, pace = clamp(speed / 8, 0, 1);
     const force = clamp(0.45 * hard + 0.35 * pace + 0.3 * deep, 0, 1);
     let i = clamp(Math.round(force * (list.length - 1) + between(-1.4, 1.4)), 0, list.length - 1);
     if (i === this._splash) i = i ? i - 1 : 1;
     this._splash = i;
-    this._fall(list[i], (0.45 + 0.6 * force) * (fore ? 1 : 0.78) * between(0.88, 1.12), between(0.93, 1.07) * (1.05 - 0.12 * deep), pan, this.hoofBus, now);
-    this._shot('dirt', (0.35 + 0.4 * hard) * (1 - 0.5 * deep), pan * 0.7, between(0.75, 0.88), this.mudBus, now);
+    this._fall(list[i], (0.45 + 0.6 * force) * (fore ? 1 : 0.78) * between(0.88, 1.12), between(0.93, 1.07) * (1.05 - 0.12 * deep), pan, this.hoofBus, now, at);
+    this._shot('dirt', (0.35 + 0.4 * hard) * (1 - 0.5 * deep), pan * 0.7, between(0.75, 0.88), this.mudBus, now, at);
     if (speed < 7 && now >= this._dripAt && Math.random() < 0.2 + 0.25 * deep) { // water running off a lifted foot
       this._dripAt = now + between(0.7, 1.5);
-      this._shot('drip', between(0.35, 0.65), pan * 0.7, between(0.9, 1.15), this.hoofBus, now + between(0.2, 0.38));
+      this._shot('drip', between(0.35, 0.65), pan * 0.7, between(0.9, 1.15), this.hoofBus, now + between(0.2, 0.38), at);
     }
     if (fore) this._stride(speed, now);
   }
@@ -344,24 +473,29 @@ export class Sound {
   }
 
   _breath(when, rate) {
-    this._shot('breath', 0.16 + 0.42 * this._fatigue, between(-0.06, 0.06), rate * between(0.94, 1.04), this.horseBus, when);
+    this._shot('breath', 0.16 + 0.42 * this._fatigue, between(-0.06, 0.06), rate * between(0.94, 1.04), this.horseBus, when, this.self);
     this._lastBreath = when;
     this.counts.breath++;
   }
 
-  /** The animals' voices and mouth noises, and the whistles and call for them; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. far is in meters. */
-  play(name, { far = 0, pan = 0, rate = 1, level = 1 } = {}) {
+  /** The animals' voices and mouth noises, and the whistles and call for them; returns { seconds, loud(t) } for the mouth, even when muted, or null for an unknown name or level 0. at is a live point (or a function giving one) that the sound follows; else far is in meters and pan -1..1. */
+  play(name, { at, far, pan, rate = 1, level = 1 } = {}) {
     if (!VOICE[name] || !(level > 0) || !(rate > 0)) return null;
     const kind = name === 'snort' && Math.random() < 0.3 ? 'blow' : name;
-    const take = this.index && this._take(kind), speed = rate * between(0.96, 1.03), away = Math.max(0, far), late = away / 340;
+    if (at === undefined && far === undefined && pan === undefined && SPARKY.has(name)) at = this.self;
+    const take = this.index && this._take(kind), speed = rate * between(0.96, 1.03), away = at ? this.place(at).far : Math.max(0, far ?? 0), late = away / 340;
     if (take && this._live() && (!DOG[name] || this._dogRoom(late + take[1] / speed))) {
       const c = this.ctx, g = c.createGain(), nodes = [g];
-      g.gain.value = (VOICE[name][0] * level) / (1 + away / 25);
+      g.gain.value = (VOICE[name][0] * level) / (at ? 1 : 1 + away / 25);
       const link = (node) => { nodes[nodes.length - 1].connect(node); nodes.push(node); };
-      if (away > 1) { const air = c.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(900, 16000 / (1 + away / 25)); air.Q.value = 0.4; link(air); }
-      if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); link(p); }
-      nodes[nodes.length - 1].connect(away > 8 ? this.muffle : this.horseBus); // a far call is outdoors, not in his stall
-      this._source(take, speed, c.currentTime + late, g).onended = () => { for (const n of nodes) n.disconnect(); };
+      if (at) link(this._voice(at, away > 8 ? this.muffle : this.horseBus, late + take[1] / speed + 0.3).in);
+      else if (away > 1) { const air = c.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(900, 16000 / (1 + away / 25)); air.Q.value = 0.4; link(air); }
+      if (!at) {
+        if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(pan ?? 0, -1, 1); link(p); }
+        nodes[nodes.length - 1].connect(away > 8 ? this.muffle : this.horseBus); // a far call is outdoors, not in his stall
+      }
+      const own = at ? [g] : nodes; // a placed voice stays for the next one
+      this._source(take, speed, c.currentTime + late, g).onended = () => { for (const n of own) n.disconnect(); };
     }
     const envelope = take && this._envelope(take), length = take ? take[1] : TYPICAL[name], seconds = length / speed + late;
     return {
@@ -385,35 +519,38 @@ export class Sound {
     return true;
   }
 
-  /** One paw on the ground, far in meters; now and then the tags on his collar ring. */
-  dogStep(far = 0, pan = 0, speed = 1) {
-    if (!this._live() || far > 40) return;
+  /** One paw on the ground, far in meters or at a live point; now and then the tags on his collar ring. */
+  dogStep(far = 0, pan = 0, speed = 1, at = null) {
+    if (!this._live()) return;
+    if (at) far = this.place(at).far;
+    if (far > 40) return;
     const now = this.ctx.currentTime;
     if (now < this._pawAt) return; // feet that land together are one sound
     this._pawAt = now + 0.028;
-    const pace = clamp(speed / 7, 0, 1), near = 1 / (1 + Math.max(0, far) / 8), side = clamp(pan, -1, 1);
-    this._shot('paw', VOICE.paw[0] * (0.45 + 0.55 * pace) * near * between(0.8, 1.15), side, between(0.9, 1.1), this.horseBus);
+    const pace = clamp(speed / 7, 0, 1), near = at ? 1 : 1 / (1 + Math.max(0, far) / 8), side = clamp(pan, -1, 1);
+    this._shot('paw', VOICE.paw[0] * (0.45 + 0.55 * pace) * near * between(0.8, 1.15), side, between(0.9, 1.1), this.horseBus, now, at, PAW);
     if (speed > 0.5 && now >= this._jingleAt && Math.random() < 0.1 + 0.25 * pace) {
       this._jingleAt = now + between(0.7, 1.8);
-      this._shot('jingle', VOICE.jingle[0] * (0.4 + 0.6 * pace) * near * between(0.7, 1.1), side, between(0.95, 1.05), this.horseBus, now + between(0.01, 0.04));
+      this._shot('jingle', VOICE.jingle[0] * (0.4 + 0.6 * pace) * near * between(0.7, 1.1), side, between(0.95, 1.05), this.horseBus, now + between(0.01, 0.04), at, PAW);
     }
   }
 
   /** Call every frame: level 0..1 is how hard he pants. Takes follow one another, quicker and louder as it rises. */
-  pant(level = 0, far = 0, pan = 0) {
+  pant(level = 0, far = 0, pan = 0, at = null) {
     if (!this._live()) return;
+    if (at) far = this.place(at).far;
     const c = this.ctx, now = c.currentTime, hard = clamp(level, 0, 1), on = hard > 0.03 && far < 40;
     if (!this._pant) {
       if (!on) return;
-      const out = c.createGain(), side = c.createStereoPanner ? c.createStereoPanner() : null;
+      const out = c.createGain();
       out.gain.value = 0;
-      if (side) { out.connect(side); side.connect(this.horseBus); } else out.connect(this.horseBus);
-      this._pant = { out, side };
+      this._pant = { out, side: null, to: null };
     }
+    this._route(this._pant, at, PANT, on);
     if (now >= this._pantSet || on !== this._pant.on) { // many calls a second: a few changes are enough
       this._pantSet = now + 0.08;
       this._pant.on = on;
-      this._pant.out.gain.setTargetAtTime(on ? (0.3 + 0.6 * hard) / (1 + Math.max(0, far) / 6) : 0, now, on ? 0.12 : 0.06);
+      this._pant.out.gain.setTargetAtTime(on ? (0.3 + 0.6 * hard) / (at ? 1 : 1 + Math.max(0, far) / 6) : 0, now, on ? 0.12 : 0.06);
       this._pant.side?.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.1);
     }
     if (!on || now < this._pantAt - 0.05) return;
@@ -426,36 +563,65 @@ export class Sound {
   }
 
   /** Call every frame: level 0..1 is how contented the cat is, far in meters. A seamless loop that only runs while heard. */
-  purr(level = 0, far = 0, pan = 0) {
+  purr(level = 0, far = 0, pan = 0, at = null) {
     if (!this._live()) return;
+    if (at) far = this.place(at).far;
     const c = this.ctx, now = c.currentTime, soft = clamp(level, 0, 1), on = soft > 0.02 && far < 20;
     let p = this._purr;
     if (!p) {
       const buffer = this.buffers.purr, loop = this.index.loops.purr;
       if (!on || !buffer || !loop) return;
-      const [from, length] = loop, source = c.createBufferSource(), out = c.createGain(), side = c.createStereoPanner ? c.createStereoPanner() : null;
+      const [from, length] = loop, source = c.createBufferSource(), out = c.createGain();
       source.buffer = buffer; source.loop = true; source.loopStart = from; source.loopEnd = from + length;
       out.gain.value = 0;
       source.connect(out);
-      if (side) { out.connect(side); side.connect(this.horseBus); } else out.connect(this.horseBus);
-      source.onended = () => { source.disconnect(); out.disconnect(); side?.disconnect(); };
+      p = this._purr = { source, out, side: null, to: null };
+      source.onended = () => { source.disconnect(); out.disconnect(); p.side?.disconnect(); };
       source.start(now, from + between(0, length));
-      p = this._purr = { source, out, side };
       this._purrSet = 0;
     }
+    this._route(p, at, PURR, on);
     if (on && now < this._purrSet) return;
     this._purrSet = now + 0.08;
-    p.out.gain.setTargetAtTime(on ? (0.25 + 0.65 * soft) / (1 + Math.max(0, far) / 3) : 0, now, on ? 0.15 : 0.1);
+    p.out.gain.setTargetAtTime(on ? (0.25 + 0.65 * soft) / (at ? 1 : 1 + Math.max(0, far) / 3) : 0, now, on ? 0.15 : 0.1);
     p.side?.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.1);
     if (!on) { p.source.stop(now + 0.6); this._purr = null; }
   }
 
-  /** One stroke of a hand through his coat; calls while a stroke is still sounding are ignored. */
+  /** Sends a running sound (panting, purring) to its placed voice, or to a plain panner of its own. */
+  _route(s, at, curve, on) {
+    const c = this.ctx;
+    if (at) {
+      if (!on && s.to) return; // fading out where it is
+      const to = this._voice(at, this.horseBus, 2, curve).in;
+      if (s.to !== to) { s.out.disconnect(); s.out.connect(to); s.to = to; s.side = null; }
+    } else if (!s.to) {
+      if (c.createStereoPanner) { s.side = c.createStereoPanner(); s.out.connect(s.side); s.side.connect(this.horseBus); s.to = s.side; }
+      else { s.out.connect(this.horseBus); s.to = this.horseBus; }
+    }
+  }
+
+  /** A hand smoothing a coat: one long hush that swells and dies with the stroke, soft and low, with no edge anywhere to click. */
   rub(strength = 0.6) {
-    if (!this._live() || this.ctx.currentTime < this._rubAt) return;
-    const s = clamp(strength, 0, 1);
-    this._rubAt = this.ctx.currentTime + between(0.27, 0.36) - 0.08 * s;
-    this._shot('rub', 0.3 + 0.6 * s, between(-0.12, 0.12), between(0.88, 1) + 0.14 * s, this.horseBus);
+    if (!this._live()) return;
+    const c = this.ctx, now = c.currentTime, s = clamp(strength, 0, 1);
+    let p = this._palm;
+    if (!p) {
+      this._hush ??= hush(c);
+      const source = c.createBufferSource(), low = c.createBiquadFilter(), high = c.createBiquadFilter(), out = c.createGain();
+      source.buffer = this._hush; source.loop = true;
+      high.type = 'highpass'; high.frequency.value = 260; high.Q.value = 0.4; low.type = 'lowpass'; low.frequency.value = 900; low.Q.value = 0.3; out.gain.value = 0;
+      source.connect(high); high.connect(low); low.connect(out); out.connect(this.horseBus);
+      source.onended = () => { for (const n of [source, high, low, out]) n.disconnect(); };
+      source.start(now, between(0, 2.5));
+      p = this._palm = { source, low, out };
+    }
+    p.low.frequency.setTargetAtTime(700 + 1100 * s, now, 0.09);
+    p.out.gain.cancelScheduledValues(now);
+    p.out.gain.setTargetAtTime(0.05 + 0.17 * s, now, 0.07);
+    p.out.gain.setTargetAtTime(0, now + 0.12, 0.10);
+    clearTimeout(this._palmEnd);
+    this._palmEnd = setTimeout(() => { p.source.stop(); this._palm = null; }, 1500);
   }
 
   /** RMS of a take in 15 ms steps, quick to open and slower to close, scaled so its loudest is 1. */
@@ -505,17 +671,30 @@ export class Sound {
     this._combEnd = setTimeout(() => { p.source.stop(); this._comb = null; }, 1500);
   }
 
-  /** A soft rumble of other hooves, far in meters. Lasts about a second; call as often as you like while they run. */
-  herd(far = 40, speed = 8) {
+  /** A soft rumble of other hooves, far in meters or at a live point. Lasts about a second; call as often as you like while they run. */
+  herd(far = 40, speed = 8, at = null) {
     if (!this._live()) return;
-    const now = this.ctx.currentTime, away = Math.max(0, far);
+    const now = this.ctx.currentTime, h = this._herd;
+    if (at) {
+      far = this.place(at).far;
+      const jump = h.key !== at || h.until < now;
+      h.key = at; h.until = now + 2 + far / 340;
+      if (jump) this._aim(h, true);
+      this._herdLow.frequency.setTargetAtTime(Math.max(220, 900 / (1 + far / 60)), now, 0.3);
+    }
+    const away = Math.max(0, far);
     if (now < this._herdAt - 0.15) return;
     const from = Math.max(now + away / 340, this._herdAt + away / 340), loud = away < 25 ? 2 : away < 70 ? 1 : 0;
     this.herdTone.frequency.setTargetAtTime(Math.max(180, 900 / (1 + away / 60)), now, 0.3);
     const beats = Math.round(clamp(5 + speed * 1.3, 6, 24)); // several horses, so no clean rhythm
     for (let i = 0; i < beats; i++) {
       const take = this._take('dirt');
-      if (take) this._source(take, between(0.55, 0.8), from + (i + between(0, 0.9)) / beats, this.herdVoices[Math.max(0, loud - (Math.random() < 0.4 ? 1 : 0))]);
+      const soft = Math.random() < 0.4;
+      if (!take) continue;
+      let to = this.herdVoices[Math.max(0, loud - (soft ? 1 : 0))];
+      if (at) { to = this.ctx.createGain(); to.gain.value = soft ? 0.63 : 1; to.connect(this._herdLow); }
+      const s = this._source(take, between(0.55, 0.8), from + (i + between(0, 0.9)) / beats, to);
+      if (at) s.onended = () => to.disconnect();
     }
     this._herdAt = Math.max(now, this._herdAt) + 1;
   }
@@ -539,6 +718,7 @@ export class Sound {
     this._top = Math.max(speed, this._top - dt * 0.4);
     if (!this._live()) return;
     const now = this.ctx.currentTime;
+    this._track();
 
     this._tick += dt;
     if (this._tick > 0.08) { this._tick = 0; this._mix(speed, clamp(gust, 0, 2), clamp(woods, 0, 1), clamp(indoors, 0, 1), clamp(pond, 0, 1), now); }

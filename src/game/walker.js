@@ -15,7 +15,7 @@ const LOW = -70 * Math.PI / 180, HIGH = 60 * Math.PI / 180;
 /** A dog as circles on the ground: x, z, radius, three times over. */
 export function dogCircles(dog, out = []) {
   const { yaw } = dog.body, p = dog.place;
-  DOG.forEach(([a, r], i) => { out[i * 3] = p.x + Math.sin(yaw) * a; out[i * 3 + 1] = p.z + Math.cos(yaw) * a; out[i * 3 + 2] = r; });
+  (dog.sizes ?? DOG).forEach(([a, r], i) => { out[i * 3] = p.x + Math.sin(yaw) * a; out[i * 3 + 1] = p.z + Math.cos(yaw) * a; out[i * 3 + 2] = r; });
   return out;
 }
 

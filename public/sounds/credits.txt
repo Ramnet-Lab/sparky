@@ -31,8 +31,7 @@ _stubb: Huff 2 (389631)
 mael46: come_here_whistle (551960)
 randbsoundbites: Dog whistle (844285)
 5deMayo: Happy Dog Barking (690183), Boxer Pitbull growl (690182)
-qubodup: Dog Panting Loop (827433), Dog Panting Loop 2 (841349), Malinois Dog Whining (752093), Short Dog Grunt (829503), Dog Shake Off (827540)
-15GPanskaBokstefflova_Nicola: dog_whining 1 (461527)
+qubodup: Short Dog Grunt (829503), Dog Shake Off (827540)
 eZZin: Dog groan (683970)
 FOSSarts: large dog grunt 1 (740541)
 SpaceJoe: Sniffing Dog 1 (483039)
@@ -45,6 +44,14 @@ blukotek: sneezing the dog (424949)
 Dienamyte: small dog sneezing (548465)
 Snapalicious32: DogPet (143921)
 Huglex: StuffedCreatureFur6 (843665)
+qubodup: Dog Yawning (826022), Malinois Good Morning Yawn Yelp (827319)
+drynetuk: Vinny Talk (500254)
+Filmscore: Dog talking or howling (340991)
+GB01: BulldogSnort (156442)
+daddy_z: French Bulldog snoring (700316)
+mhtaylor67: Dog Huffing (126037)
+sofiaromero.n: DOG SNEEZING (584067)
+ritaclare: Chihuahua Barking (353106)
 
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
 dobroide: 20070918.galloping.horse, https://freesound.org/s/41180/
@@ -63,7 +70,13 @@ YleArkisto: Hevonen syö ruohoa / Horse eating grass in the barnyard, https://fr
 DrinkingWindGames: Horse Graze 1, https://freesound.org/s/577803/
 naturenotesuk: Horse Grazing and Snorting, https://freesound.org/s/819895/
 busabx: frog pond 01, https://freesound.org/s/766945/
-designerschoice: Dog panting (Jasper Panting), https://freesound.org/s/803720/
 TobiasKosmos: DogGrunt, https://freesound.org/s/163282/
 pfranzen: A dog shaking itself out, https://freesound.org/s/635908/
 designerschoice: Dog Lapping Water, https://freesound.org/s/807761/
+GB01: Bulldog Howl Edited, https://freesound.org/s/174994/
+designerschoice: ANMLDog_Dog Whimpering, Sneeze at End, https://freesound.org/s/803718/
+GB01: Pant1.wav, https://freesound.org/s/152815/
+GB01: SlobberRapidPant.wav, https://freesound.org/s/152818/
+
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/):
+Tomlija: dog barking 3 (Rottweiler), https://freesound.org/s/102547/

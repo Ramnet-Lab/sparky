@@ -7,8 +7,8 @@ Sparky is a palomino horse, and this is his pasture. **[Ride him](https://ghzgod
 | | Ride | Look | More |
 | --- | --- | --- | --- |
 | Touch | Left thumb: push to go, farther to run, lean to turn | Drag the right side, pinch for distance | Tap him to pat him, tap or drag the brush to groom him |
-| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, R let him lead, P photo, M sound |
-| Gamepad | Left stick | Right stick | Y view, X call, A pat, B call Cuervo, LB brush, RB let him lead, View photo, Menu settings |
+| Keyboard | W A S D or arrows, Shift to run | Drag the mouse, scroll for distance | C view, Q call, B brush, K call Cuervo, J call Boozy, P photo, M sound |
+| Gamepad | Left stick | Right stick | Y view, X call, A pat, B call Cuervo, LB brush, RB call Boozy, View photo, Menu settings |
 
 There are four views (behind him, beside him, on his back, Free look), three times of day, and a photo mode. Leave him alone in the grass and he starts to graze.
 
@@ -16,9 +16,11 @@ There are four views (behind him, beside him, on his back, Free look), three tim
 
 **Left alone** for 20 seconds, with nobody riding, brushing or petting him, he goes his own way. He wanders, runs, grazes, wades in for a drink and goes to see the wild horses. Take over whenever you like.
 
-**The brush** works anywhere on him, once he stands close and still. Hair lies the way you brush it, coat, mane and tail. He likes his rump done best, turns it to you when he wants it, and swings around when one side has had enough.
+**The brush** works anywhere on him, and on the dogs, once they stand close and still. Hair lies the way you brush it, coat, mane and tail. He likes his rump done best, turns it straight to you when he wants it, and swings around when one side has had enough.
 
 **Cuervo** is the boxer. Whistle and he comes at a run. Rub him with your hand: he leans, tilts his head, and rolls over if you find the right spot. Then he goes back to being a boxer, sniffing about, play bowing and tearing around in circles.
+
+**Boozy** is the toy Aussie, half Cuervo's size and in charge of him. Call him and somebody sings his name. Scratch his rump and his whole back end goes. He follows you like a shadow, asks for things in a tiny stuttering voice, and takes Cuervo's bed when he fancies it.
 
 ## How he moves
 
@@ -53,6 +55,8 @@ npm run dev
 Then open http://127.0.0.1:5199.
 
 The finished model is in `public/`. To rebuild it, download [Horse Rigged All Gaits](https://blendswap.com/blend/28627) into `models/` and make a `tmp/` folder, then use Blender 5.2: `tools/extract_base.py` first, `tools/build_sparky.py` second, `python3 tools/pack_textures.py` (needs Pillow) third, `node tools/pack_sparky.mjs` fourth, and `node tools/make_tracer.mjs` last.
+
+Boozy is sculpted, painted, rigged and given his long hair by `tools/build_boozy.py` in Blender, then `node tools/pack_pet.mjs boozy` and `python3 tools/pack_pet_textures.py boozy`.
 
 Cuervo starts from the boxer sculpt named in the credits, saved as `models/cuervo/boxer.glb`. Run `tools/build_cuervo.py` in Blender, then `node tools/pack_cuervo.mjs` and `python3 tools/pack_cuervo_textures.py`.
 

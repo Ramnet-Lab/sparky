@@ -30,7 +30,6 @@ Sounds from [Freesound](https://freesound.org), cut, cleaned and leveled for the
 - [Horse Graze 1](https://freesound.org/s/577803/) by DrinkingWindGames
 - [Horse Grazing and Snorting](https://freesound.org/s/819895/) by naturenotesuk
 - [frog pond 01](https://freesound.org/s/766945/) by busabx
-- [Dog panting (Jasper Panting)](https://freesound.org/s/803720/) by designerschoice
 - [DogGrunt](https://freesound.org/s/163282/) by TobiasKosmos
 - [A dog shaking itself out](https://freesound.org/s/635908/) by pfranzen
 - [Dog Lapping Water](https://freesound.org/s/807761/) by designerschoice
@@ -51,6 +50,27 @@ The brush, the little dog and the cat, also from Freesound, cut, pitched and lev
 - [ANMLCat_Domestic Cat Meows 01](https://freesound.org/s/728095/) by KVV_Audio
 - [Cat trill 4](https://freesound.org/s/668825/) by MBPL
 - [catwhirr](https://freesound.org/s/415107/) by steffcaffrey
+
+The boxer's voice (the recordings are of related large and short-nosed dogs) and the little dog's yap, also from Freesound, cut, pitched and leveled. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [Bulldog Howl Edited](https://freesound.org/s/174994/) by GB01 (the whine)
+- [ANMLDog_Dog Whimpering, Sneeze at End_Nicholas Judy_TDC](https://freesound.org/s/803718/) by designerschoice (the whimper)
+- [Pant1.wav](https://freesound.org/s/152815/) and [SlobberRapidPant.wav](https://freesound.org/s/152818/) by GB01 (panting)
+
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/):
+
+- [dog barking 3 (Rottweiler)](https://freesound.org/s/102547/) by Tomlija (bark and woof)
+
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):
+
+- [Dog Yawning](https://freesound.org/s/826022/) and [Malinois Good Morning Yawn Yelp](https://freesound.org/s/827319/) by qubodup
+- [Vinny Talk](https://freesound.org/s/500254/) by drynetuk
+- [Dog talking or howling](https://freesound.org/s/340991/) by Filmscore
+- [BulldogSnort](https://freesound.org/s/156442/) by GB01 (nose)
+- [French Bulldog snoring](https://freesound.org/s/700316/) by daddy_z
+- [Dog Huffing](https://freesound.org/s/126037/) by mhtaylor67
+- [DOG SNEEZING](https://freesound.org/s/584067/) by sofiaromero.n
+- [Chihuahua Barking](https://freesound.org/s/353106/) by ritaclare (the yap)
 
 The sung call for the little dog starts as machine-read speech reshaped with [WORLD](https://github.com/mmorise/World). The two-chirp whistle is synthesized.
 
