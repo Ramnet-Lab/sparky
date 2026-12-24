@@ -326,23 +326,26 @@ export class Brush {
   /**
    * What the line of sight meets, of every animal within reach: skin, or his hair in front of it or beside him (the hanging tail).
    * Sets this.animal and this.skin to the nearest one, and this.hair to the lock the bristles are in, if any.
+   * What it is already on holds it a little: a stroke goes on through the gaps in his tail and does not hop to whoever stands behind.
    */
   meet() {
-    let best = null, who = null, held = null;
+    let best = null, who = null, held = null, near = Infinity;
+    const on = this.touch > 0.3;
     for (const a of this.animals) {
       if (!a.open()) continue;
       a.skin.pose();
       let hit = a.skin.ray(o, dir), hair = null;
       if (a.sim) {
-        const lock = a.sim.under(o, dir, 0.045);
-        if (lock && (!hit || lock.far < hit.far - (this.wasHair ? 0.035 : 0.06))) {
+        const stay = on && this.wasHair && a === this.animal, lock = a.sim.under(o, dir, stay ? 0.13 : 0.045);
+        if (lock && (!hit || lock.far < hit.far - (stay ? 0.02 : 0.06))) {
           const h = this.hairSpot;
           h.far = lock.far; h.point.copy(dir).multiplyScalar(lock.far).add(o); h.normal.copy(dir).negate();
           h.rest.copy(lock.chain.bind[lock.i]);
           hit = h; hair = lock;
         } else hair = hit && a.sim.at(hit.point, 0.07);
       }
-      if (hit && (!best || hit.far < best.far)) { best = hit; who = a; held = hair; }
+      const far = hit ? hit.far - (on && a === this.animal ? 0.12 : 0) : Infinity;
+      if (far < near) { near = far; best = hit; who = a; held = hair; }
     }
     if (who) this.turnTo(who);
     this.hair = held;
@@ -352,7 +355,7 @@ export class Brush {
   turnTo(animal) {
     if (animal === this.animal) return;
     this.animal = animal; this.skin = animal.skin;
-    this.last.tri = -1; this.anchored = this.wasHair = false; this.touch = 0;
+    this.last.tri = -1; this.anchored = this.wasHair = false; // it stays in touch: it is only somebody else now
   }
 
   get held() { return this.state === 'drag' || this.state === 'kept'; }
@@ -435,11 +438,8 @@ export class Brush {
     return this.meet() !== null;
   }
 
-  /** How far from the eye it floats when it is not on him: in front of him, never through him. */
-  reach() {
-    const d = this.camera.position.distanceTo(this.animal.place());
-    return clamp(Math.min(d * 0.42, d - 1.5), 0.45, 2.2);
-  }
+  /** How far from the eye it is held when it is on nobody: at the near side of the one it was last on, so slipping off an edge does not send it flying. */
+  reach() { return clamp(this.camera.position.distanceTo(this.animal.place()) - 0.9, 0.45, 4); }
 
   take(pointerId, x, y) {
     this.state = 'drag';
@@ -449,7 +449,8 @@ export class Brush {
     this.x = this.x0 = x; this.y = this.y0 = y; this.far = 0; this.overUI = false;
     this.touch = 0; this.last.tri = -1; this.anchored = this.wasHair = false; this.movedAt = -1; this.px = x; this.py = y; this.vel.set(0, 0, 0); this.long.set(0, 0, 0); this.slope[0] = this.slope[1] = 0; this.bend.x = this.bend.z = 0;
     this.sight(x, y);
-    this.pos.copy(dir).multiplyScalar(this.reach()).add(o);
+    this.deep = Math.min(1.1, this.reach()); this.slip = 0;
+    this.pos.copy(dir).multiplyScalar(this.deep).add(o);
     this.quat.copy(this.facing());
     this.size = 0.4;
     this.model.group.visible = true;
@@ -569,13 +570,17 @@ export class Brush {
     if (this.state === 'back') return this.fly(dt);
 
     this.sight(this.x, this.y);
-    loose.copy(dir).multiplyScalar(this.reach()).add(o);
-    const onPage = !this.overUI && this.x >= 0 && this.y >= 0 && this.x <= innerWidth && this.y <= innerHeight;
+        const onPage = !this.overUI && this.x >= 0 && this.y >= 0 && this.x <= innerWidth && this.y <= innerHeight;
     let hit = null;
     if (onPage) hit = this.meet();
     if (hit) hit = this.spare(hit);
     this.found = hit;
-    const far = hit ? hit.far : loose.distanceTo(o);
+    if (hit) this.offAt = this.clock; // off him, it stays as deep as it was for a moment, then drifts to an easy distance
+    const before = this.deep, far = hit ? hit.far : before + (this.reach() - before) * ease(dt, this.clock - (this.offAt ?? -9) < 0.8 ? 0 : 1.6);
+    // from one thing to another at a different depth (tail to rump, him to the dog) it travels; it is never suddenly there
+    if (Math.abs(far - before) > 0.045) this.slip += before - far;
+    this.slip -= clamp(this.slip * ease(dt, this.slip > 0 ? 16 : 9), -2.2 * dt, 3 * dt); if (Math.abs(this.slip) < 1e-4) this.slip = 0;
+    this.deep = far;
     this.size = lerp(this.size, hit ? clamp(far / 3.5, 1, 1.5) : 1, ease(dt, 14)); // a shade bigger far off, or it is lost on him
     if (hit) this.lie(dt, hit);
     else { this.last.tri = -1; this.wasHair = false; this.hair = null; this.speed = 0; this.part = null; this.vel.multiplyScalar(Math.exp(-dt * 10)); }
@@ -585,7 +590,9 @@ export class Brush {
     const k = this.touch;
     face.copy(this.facing());
     g.quaternion.copy(face).slerp(this.skinQ, k);
+    loose.copy(dir).multiplyScalar(far).add(o);
     if (k > 0) g.position.copy(loose).lerp(this.skinAt, k); else g.position.copy(loose);
+    g.position.addScaledVector(dir, this.slip);
     this.pos.copy(g.position); this.quat.copy(g.quaternion);
     g.scale.setScalar(this.size);
 

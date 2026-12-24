@@ -22,6 +22,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 #wheel{width:46px;height:46px;stroke-width:3.4;animation:turn 1.05s linear infinite}
 #wheel circle{stroke:rgb(248 238 218 / .26)}
 #word{margin:0;font-size:22px;font-weight:600;letter-spacing:.01em;text-shadow:0 1px 10px rgb(30 16 9 / .5)}
+#edition{position:absolute;z-index:1;right:calc(18px + var(--r));bottom:calc(14px + var(--b));margin:0;font-size:13px;line-height:1.45;text-align:right;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgb(30 16 9 / .7)}
 #again{display:none;min-height:48px;padding:0 24px;border:0;border-radius:10px;background:var(--cream);color:var(--umber);font-weight:650}
 .failed #wheel{display:none}.failed #again{display:block}
 .ready #loading{opacity:0;visibility:hidden}
@@ -38,7 +39,6 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 #tools svg{width:24px;height:24px}
 #tools button:active{transform:scale(.92)}
 .cross,.muted .waves{display:none}.muted .cross{display:inline}
-#tools button[aria-pressed=true]#auto-button{background:var(--sand);color:var(--umber)}
 #note{position:fixed;z-index:4;top:calc(76px + var(--t));right:calc(14px + var(--r));margin:0;padding:8px 14px;border-radius:10px;background:var(--glass);font-size:15px;max-width:min(330px,calc(100vw - 28px));text-wrap:balance;opacity:0;transition:opacity .35s ease;pointer-events:none}
 #note.on{opacity:1}
 
