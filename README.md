@@ -41,6 +41,7 @@ There is no looped animation sliding over a floor. His body is a mass that only 
 - A band of wild horses grazes somewhere out there. They look up, call back, and run if he comes at them too fast.
 - Every hoofbeat you hear is a hoof landing.
 - Trees, fences, the barn and the other horses are solid.
+- Songbirds and a hawk use the sky and the trees. Crows come down to feed on the ground and burst off when he gets close.
 - On a fast graphics card the picture is ray traced: soft sun shadows, and light that bounces between him, the barn and the ground. Browsers offer no access to ray-tracing hardware, so the rays are followed in ordinary shader code. Other devices get shadow maps.
 
 The game picks a picture quality for the device; you can change it in Settings. Phones and tablets start on the light one, which keeps them cool. After the first visit the files stay on the device, so it opens right away. It draws with WebGPU and falls back to WebGL 2.

@@ -81,3 +81,12 @@ GB01: SlobberRapidPant.wav, https://freesound.org/s/152818/
 
 CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/):
 Tomlija: dog barking 3 (Rottweiler), https://freesound.org/s/102547/
+
+Birds, CC0:
+deadrobotmusic: American Crows (673545)
+TheKingOfGeeks360: Corvids - American Crow, Single (860982)
+phylobates: Red-Winged Blackbird (509933)
+TRP: Red Winged Blackbirds (616928)
+Zott820: White-crowned Sparrow Chirp (695297)
+gerardcatala: Beating wings of a pigeon (153277)
+EugeneEverett: Wings flapping (596521)

@@ -11,6 +11,7 @@ import { Grass, hooves } from './world/grass.js';
 import { Trees } from './world/trees.js';
 import { UNSEEN, Water } from './world/water.js';
 import { Herd } from './world/herd.js';
+import { Birds } from './world/birds.js';
 import { makeBarn } from './world/barn.js';
 import { Sky, makePost } from './world/sky.js';
 import { Traced } from './world/trace.js';
@@ -125,6 +126,9 @@ brush.onStroke = (b) => {
 const pack = [{ name: 'Cuervo', dog, pup, picture: 'cuervo.webp' }, { name: 'Boozy', dog: boozy, pup: bear, picture: 'boozy.webp' }];
 const here = () => pack.find((a) => a.dog.here)?.dog ?? null, called = () => pack.find((a) => a.dog.called)?.dog ?? null;
 walker = new Walker({ ground, blockers: barn.blockers, trees, herd, pups: () => pack.map((a) => a.dog) });
+const pool = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, r: 0, speed: 0 })), scares = []; // what birds get up from: him, the dogs, and her on foot
+const threats = () => { scares.length = 0; const add = (p, r, speed) => { const t = pool[scares.length]; t.x = p.x; t.z = p.z; t.r = r; t.speed = speed; scares.push(t); }; add(stride.place, 1.2, stride.speed); for (const a of pack) add(a.dog.place, 0.4, a.dog.body.speed); if (walker.on) add(walker.place, 0.4, walker.speed); return scares; };
+const birds = new Birds({ scene, ground, trees, sound, quality: tier, threats, press: (...a) => grass.press(...a) });
 /** Who she can lay a hand or the brush on. */
 const sparky = { skin: brush.skin, eyes: eyesOf(horse.meshes.coat.skeleton, [1, -1].map((side) => ['DEF-head', [side * 0.0785, 1.6135, 1.2275], 0.038])), sim: horse.sim, horse: true, circles: () => herd.ghost.c, speed: () => stride.speed, place: () => stride.place, open: () => !walker.on || walker.gap(herd.ghost.c) < 2.2 && stride.speed < 0.3 };
 const beasts = [sparky, ...pack.map((a) => {
@@ -606,6 +610,7 @@ function step(dt) {
   stride.legs.forEach((l, i) => hooves.array[i].set(l.at.x, l.at.y, l.at.z, l.down ? 1 : 0));
   dust.update(dt);
   herd.update(dt, stride);
+  birds.update(dt, camera, clock);
   if (walker.on) {
     herd.layRider(); // Sparky's sides, neck and head as they are now, even before the wild ones are anywhere
     const was = walker.stepped;
@@ -677,7 +682,7 @@ function balance(ms) {
 }
 pulse.calm = 0;
 
-window.sparky = { THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
+window.sparky = { birds, THREE, renderer, scene, camera, horse, stride, walker, pack, beasts, stance, setView, barn, sky, eye, input, opening, step, frame, origin, trees, path, sound, pools, herd, habits, will, brush, groom, dog, hand, whistle, lesson, get quiet() { return quiet; }, set quiet(v) { quiet = v; }, get ratio() { return ratio; }, tier, gpu, go, draw, traced, quick, get post() { return post; }, setPost: (p) => { post = p; }, frames: 0 };
 const still = ask.has('still');
 let last = performance.now(), shown = 0;
 // one full round behind the loading page, so nothing is built while she watches
