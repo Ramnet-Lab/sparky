@@ -54,10 +54,10 @@ npm run dev
 
 Then open http://127.0.0.1:5199.
 
-The finished model is in `public/`. To rebuild it, download [Horse Rigged All Gaits](https://blendswap.com/blend/28627) into `models/` and make a `tmp/` folder, then use Blender 5.2: `tools/extract_base.py` first, `tools/build_sparky.py` second, `python3 tools/pack_textures.py` (needs Pillow) third, `node tools/pack_sparky.mjs` fourth, and `node tools/make_tracer.mjs` last.
+The finished model is in `public/`. To rebuild it, download [Horse Rigged All Gaits](https://blendswap.com/blend/28627) into `models/` and make a `tmp/` folder, then use Blender 5.2: `tools/extract_base.py` first, `tools/build_sparky.py` second, `python3 tools/pack_textures.py` (needs Pillow) third, `node tools/pack_sparky.mjs` fourth, `node tools/male.mjs sparky && python3 tools/male_skin.py sparky` fifth, and `node tools/make_tracer.mjs` last.
 
 Boozy is sculpted, painted, rigged and given his long hair by `tools/build_boozy.py` in Blender, then `node tools/pack_pet.mjs boozy` and `python3 tools/pack_pet_textures.py boozy`.
 
-Cuervo starts from the boxer sculpt named in the credits, saved as `models/cuervo/boxer.glb`. Run `tools/build_cuervo.py` in Blender, then `node tools/pack_cuervo.mjs` and `python3 tools/pack_cuervo_textures.py`.
+Cuervo starts from the boxer sculpt named in the credits, saved as `models/cuervo/boxer.glb`. Run `tools/build_cuervo.py` in Blender, then `node tools/pack_cuervo.mjs`, `python3 tools/pack_cuervo_textures.py` and `node tools/male.mjs cuervo && python3 tools/male_skin.py cuervo`.
 
 The motion checks need the dev server running: `node tools/stressride.mjs 900` changes gait 900 times at random and reports stumbles and hoof slip, and `node tools/legjitter.mjs` reports sudden joint movements.
